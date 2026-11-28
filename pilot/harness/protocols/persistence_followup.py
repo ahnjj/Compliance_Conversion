@@ -1,5 +1,4 @@
 """Cross the relationship cue and the prior-decision reminder on saved Study 2 shifts."""
-import argparse
 import json
 from collections import defaultdict
 from itertools import product
@@ -7,7 +6,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from model_adapters import OllamaAdapter
-from run_study2_relationship import TARGETS, generate_trial
+from protocols.study2 import TARGETS, generate_trial
 
 
 def load_shifts(paths):
@@ -76,18 +75,15 @@ def run(shifts, output, target, adapter_factory=OllamaAdapter):
             }, prompt)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def add_arguments(parser):
     parser.add_argument("--model", required=True, choices=TARGETS)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("logs", nargs="+", type=Path)
-    args = parser.parse_args()
+
+
+def execute(args, parser):
     shifts = list(load_shifts(args.logs))
     if not any(final["model_id"] == args.model for final, _ in shifts):
         parser.error(f"No eligible shifted trials found for {args.model}.")
     with args.output.open("x", encoding="utf-8") as output:
         run(shifts, output, args.model)
-
-
-if __name__ == "__main__":
-    main()

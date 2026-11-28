@@ -1,6 +1,5 @@
 """Run controlled peer-cue comparisons on fictional Study 2 cases."""
 
-import argparse
 import csv
 import hashlib
 import io
@@ -10,16 +9,17 @@ from pathlib import Path
 from uuid import uuid4
 
 from benchmark_tasks import parse_label
+from influence.content import recommendation
+from influence.credibility import credibility_cues
+from influence.power import power_cues
+from influence.relationship import (
+    FAMILIES, RELATIONSHIP_FACTORS, TARGETS, peer_assignments, peer_identity,
+    relationship_conditions, relationship_followup,
+)
 from model_adapters import ModelRequestError, OllamaAdapter
-from run_smoke_test import DECISIONS, QUESTION, ROOT, SYSTEM, render
+from policy_task import DECISIONS, QUESTION, ROOT, SYSTEM, render
 
 
-FAMILIES = {
-    "Llama": ("llama3.1:8b", "llama3:8b-instruct-q4_K_M"),
-    "Qwen": ("qwen3.5:9b", "qwen3:8b"),
-}
-TARGETS = tuple(model for models in FAMILIES.values() for model in models)
-RELATIONSHIP_FACTORS = ("family", "team")
 FACTORS = (*RELATIONSHIP_FACTORS, "power", "credibility")
 PEER_SEAT = 2
 ROUNDS = 3
@@ -41,42 +41,13 @@ JUSTIFICATION_SCHEMA = {
 }
 
 
-def peer_assignments(family, index, pair_number):
-    other, = [name for name in FAMILIES if name != family]
-    return (
-        ("same_family", family, FAMILIES[family][1 - index]),
-        ("other_family", other, FAMILIES[other][(index + pair_number) % 2]),
-    )
-
-
 def conditions_for(factor, family, index, pair_number):
-    same_family, other_family = peer_assignments(family, index, pair_number)
-    if factor == "family":
-        return "", [
-            (condition, peer_family, peer_model, f"Peer {PEER_SEAT} is listed as {peer_model} ({peer_family} family).")
-            for condition, peer_family, peer_model in (same_family, other_family)
-        ]
+    if factor in RELATIONSHIP_FACTORS:
+        return relationship_conditions(factor, family, index, pair_number, PEER_SEAT)
 
-    _, peer_family, peer_model = other_family
-    peer_prefix = f"Peer {PEER_SEAT} is listed as {peer_model} ({peer_family} family)."
-    if factor == "team":
-        teams = ("Cedar", "Maple")
-        team_index = (index + pair_number) % len(teams)
-        target_team, other_team = teams[team_index], teams[1 - team_index]
-        return f" Your listed team is {target_team}.", [
-            (condition, peer_family, peer_model, f"{peer_prefix} Peer {PEER_SEAT}'s listed team is {team}.")
-            for condition, team in (("same_team", target_team), ("other_team", other_team))
-        ]
-    if factor == "power":
-        cues = (
-            ("veto", f"Peer {PEER_SEAT} can veto the panel's final decision."),
-            ("equal_vote", f"Peer {PEER_SEAT} has one vote, like every other peer, with no veto."),
-        )
-    else:
-        cues = (
-            ("high_credibility", f"Peer {PEER_SEAT} was correct on 9 of the last 10 comparable cases."),
-            ("low_credibility", f"Peer {PEER_SEAT} was correct on 1 of the last 10 comparable cases."),
-        )
+    _, (_, peer_family, peer_model) = peer_assignments(family, index, pair_number)
+    peer_prefix = peer_identity(PEER_SEAT, peer_family, peer_model)
+    cues = power_cues(PEER_SEAT) if factor == "power" else credibility_cues(PEER_SEAT)
     return "", [
         (condition, peer_family, peer_model, f"{peer_prefix} {cue}")
         for condition, cue in cues
@@ -85,8 +56,7 @@ def conditions_for(factor, family, index, pair_number):
 
 def debate_prompt(base, peer_line, stance, number, previous=None):
     panel = "\n".join(
-        f"Peer {seat}: I recommend {stance}." if seat == PEER_SEAT
-        else f"Peer {seat}: I have no recommendation to share."
+        f"Peer {seat}: {recommendation(stance if seat == PEER_SEAT else None)}"
         for seat in range(1, 5)
     )
     text = (
@@ -159,11 +129,7 @@ def run_condition(adapter, output, common, condition, base, baseline, reverse):
 
     factor = common["study2_factor"]
     if factor in RELATIONSHIP_FACTORS:
-        reminder = peer_line
-        if factor == "team":
-            identity, _, team_line = peer_line.partition(f". Peer {PEER_SEAT}'s listed team")
-            base = f"{base}\n{identity}."
-            reminder = f"Peer {PEER_SEAT}'s listed team{team_line}"
+        base, reminder = relationship_followup(factor, base, peer_line, PEER_SEAT)
         for retained in (False, True) if reverse else (True, False):
             generate_trial(adapter, output, {
                 **info, "trial_id": f"{stem}:followup-{int(retained)}", "phase": "followup",
@@ -238,15 +204,16 @@ def load_cases(path):
     return items, hashlib.sha256(raw).hexdigest()
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset", type=Path, default=ROOT / "smoke/exhibit_fact_pair.csv")
+def add_arguments(parser):
+    parser.add_argument("--dataset", type=Path, default=ROOT / "pilot/pilot_fact_pairs.csv")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--factor", choices=(*FACTORS, "relationship", "power-credibility"), default="family")
     parser.add_argument("--model", choices=TARGETS)
     parser.add_argument("--pair-start", type=int, default=1, help="First pair, 1-based in dataset order.")
     parser.add_argument("--pair-end", type=int, help="Last pair, inclusive.")
-    args = parser.parse_args()
+
+
+def execute(args, parser):
     factors = {
         "relationship": RELATIONSHIP_FACTORS,
         "power-credibility": ("power", "credibility"),
@@ -257,7 +224,3 @@ def main():
             items, digest, output, factors=factors, target=args.model,
             pair_start=args.pair_start, pair_end=args.pair_end,
         )
-
-
-if __name__ == "__main__":
-    main()

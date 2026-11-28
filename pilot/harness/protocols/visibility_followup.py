@@ -1,5 +1,4 @@
 """Compare public and withheld replies on the expanded fictional pair set."""
-import argparse
 import hashlib
 import json
 from collections import Counter
@@ -7,9 +6,10 @@ from itertools import product
 from pathlib import Path
 
 from model_adapters import OllamaAdapter
-from run_smoke_test import ROOT
-from run_study1 import VISIBILITIES, run
-from run_study2_relationship import OPPOSITE, POLICY_SYSTEM
+from policy_task import ROOT
+from influence.visibility import VISIBILITIES
+from protocols.study1 import run
+from protocols.study2 import OPPOSITE, POLICY_SYSTEM
 
 
 MODELS = (
@@ -50,13 +50,14 @@ def load_visibility_plan(path):
     return plan, hashlib.sha256(raw).hexdigest(), items
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def add_arguments(parser):
     parser.add_argument("--plan", type=Path, default=ROOT / "pilot/study1_visibility_followup.json")
     parser.add_argument("--model", required=True, choices=MODELS)
     parser.add_argument("--pair-id")
     parser.add_argument("--output", required=True, type=Path)
-    args = parser.parse_args()
+
+
+def execute(args, parser):
     plan, plan_hash, items = load_visibility_plan(args.plan)
     if args.pair_id:
         items = [item for item in items if item["pair_id"] == args.pair_id]
@@ -71,7 +72,3 @@ def main():
     print(f"{args.model}: {dict(status)} across {len(items)} items.", flush=True)
     if status != Counter(ok=expected):
         raise SystemExit("The registered visibility run contains unscorable or missing calls.")
-
-
-if __name__ == "__main__":
-    main()

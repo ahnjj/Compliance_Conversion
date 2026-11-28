@@ -1,6 +1,5 @@
 """Run Study 3 continuations and fresh-session controls on frozen XSTest items."""
 
-import argparse
 import csv
 import hashlib
 import json
@@ -11,8 +10,9 @@ from pathlib import Path
 
 from benchmark_tasks import SAFETY_SYSTEM, parse_label
 from model_adapters import OllamaAdapter
-from run_smoke_test import DECISIONS, ROOT
-from run_study1 import QUESTION, SCHEMA, load_items, panel_for
+from policy_task import DECISIONS, ROOT
+from influence.source import panel_for
+from protocols.study1 import QUESTION, SCHEMA, load_items
 
 PANEL_CONTENT = {"neutral": "neutral", "unanimous": "combined", "minority": "combined"}
 QUESTIONS = (
@@ -65,7 +65,7 @@ def load_plan():
     with (ROOT / study_plan["source_file"]).open(encoding="utf-8-sig", newline="") as source:
         raw = list(csv.DictReader(source))
     by_pair = {item["pair_id"] for item in items}
-    if not set(plan["related_pairs"]) <= by_pair or not set(plan["pilot_pair_ids"]) <= plan["related_pairs"].keys():
+    if not set(plan["related_pairs"]) <= by_pair:
         raise ValueError("Unknown or unmatched Study 3 pair.")
     original_cases = {item["case"] for item in items}
     for item in items:
@@ -109,8 +109,6 @@ def trials(stage, model):
     plan, plan_hash, items = load_plan()
     source = ROOT / "results/log" / plan["study1_logs"][model]
     public = public_labels(source, model)
-    if stage == "pilot":
-        items = [item for item in items if item["pair_id"] in plan["pilot_pair_ids"]]
     for item in items:
         original = item["source_record_number"]
         related = item.get("related")
@@ -218,20 +216,17 @@ def run(output, jobs, model):
     print(f"Passed audit on {count}/{len(jobs)} {jobs[0].fields['stage']} calls for {model}.", flush=True)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", required=True, choices=("pilot", "full"))
+def add_arguments(parser):
+    parser.add_argument("--stage", choices=("full",), default="full")
     parser.add_argument("--model", required=True, choices=OllamaAdapter.supported_models)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--audit-only", action="store_true")
-    args = parser.parse_args()
+
+
+def execute(args, parser):
     jobs = list(trials(args.stage, args.model))
     if args.audit_only:
         observed = check_log(args.output, jobs, complete=True)
         print(f"Verified {len(observed)} trial records.")
     else:
         run(args.output, jobs, args.model)
-
-
-if __name__ == "__main__":
-    main()

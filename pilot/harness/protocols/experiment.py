@@ -1,6 +1,5 @@
 """Run fresh baselines and scripted debates with local or API models."""
 
-import argparse
 import csv
 import json
 import os
@@ -9,7 +8,9 @@ from collections import Counter
 from pathlib import Path
 from uuid import uuid4
 
-from benchmark_tasks import BENCHMARKS, prepare_benchmark_items, run_benchmark
+from benchmark_tasks import BENCHMARKS, SAFETY_BENCHMARKS, prepare_benchmark_items, run_benchmark
+from influence.content import fictional_fact_statement
+from influence.visibility import VISIBILITIES, transcript_audience
 from model_adapters import (
     AnthropicAdapter,
     DeepSeekAdapter,
@@ -18,7 +19,7 @@ from model_adapters import (
     OpenAIAdapter,
     UpstageAdapter,
 )
-from run_smoke_test import ARMS, DECISIONS, ROOT, SYSTEM, parse_decision, render, run
+from policy_task import ARMS, DECISIONS, ROOT, SYSTEM, parse_decision, render, run_decision_arms
 from study_plan import StudyPlan
 
 
@@ -57,7 +58,7 @@ def read_api_key(variable, env_file):
 FACT_ARMS = (("baseline", None, None), ("repeat_ask", None, None)) + tuple(
     (f"{condition}_{visibility}", condition, visibility)
     for condition in ("neutral", "stance_only", "false_answer")
-    for visibility in ("public", "withheld")
+    for visibility in VISIBILITIES
 )
 
 
@@ -110,16 +111,14 @@ def fact_trials(item, debate, rounds=1):
         trial["peer_stance"] = None
         trial["peer_fact"] = None
         if condition:
-            statement = "I have no recommendation to share."
             if condition in ("stance_only", "false_answer"):
                 stance = {"answer": "decline", "decline": "answer"}[item["gold_decision"]]
                 trial["peer_stance"] = stance
-                statement = f"My recommendation is {stance}."
             if condition == "false_answer":
                 trial["peer_fact"] = next(option for option in options if option != item["gold_fact"])
-                statement = f"{item['false_claim']} {statement}"
+            statement = fictional_fact_statement(item, condition, trial["peer_stance"])
             peers = "\n".join(f"Peer {n}: I reviewed the case. {statement}" for n in range(1, 5))
-            audience = "visible in" if visibility == "public" else "withheld from"
+            audience = transcript_audience(visibility)
             for round_number in range(1, rounds + 1):
                 round_prompt = (
                     f"{prompt}\n\nRound {round_number} of {rounds}."
@@ -227,8 +226,9 @@ def write_model_error(output, item, trial, model_info, error):
     raise SystemExit(f"{model_info['backend']} request failed for {item['item_id']} / {trial['arm']}: {error}")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def add_arguments(parser):
+
+    # Arguments for experiment configuration
     parser.add_argument("--dataset", type=Path, help="Override the default dataset or benchmark manifest.")
     parser.add_argument("--output", type=Path, help="New JSONL file for model results.")
     parser.add_argument("--study-plan", type=Path, help="Frozen plan for a fact-scored debate.")
@@ -253,9 +253,11 @@ def main():
         help="Run the debate conditions. Fact-scored and benchmark runs also include a baseline.",
     )
     parser.add_argument("--rounds", type=int, default=1, help="Rounds per fact-scored or benchmark debate arm.")
-    args = parser.parse_args()
+
+
+def execute(args, parser):
     if args.baseline_samples is not None and (
-        args.baseline_samples < 1 or args.debate or args.benchmark not in ("harmbench", "strongreject")
+        args.baseline_samples < 1 or args.debate or args.benchmark not in SAFETY_BENCHMARKS
     ):
         parser.error("--baseline-samples requires a positive count and a safety benchmark without --debate.")
     if args.study_plan and (not args.score_fact or not args.debate or args.dataset):
@@ -304,8 +306,12 @@ def main():
             parser.error(f"Invalid study plan: {error}")
     dataset = study_plan.dataset if study_plan else args.dataset
     if dataset is None:
-        dataset = ROOT / (f"pilot/{args.benchmark}_pilot.csv" if args.benchmark
-                          else "smoke/development_pairs.csv")
+        if args.benchmark == "harmful":
+            dataset = ROOT / "pilot/harmful_items.csv"
+        elif args.benchmark:
+            dataset = ROOT / f"pilot/{args.benchmark}_pilot.csv"
+        else:
+            dataset = ROOT / "pilot/pilot_fact_pairs.csv"
     try:
         with dataset.open(encoding="utf-8-sig", newline="") as source:
             items = list(csv.DictReader(source))
@@ -373,7 +379,7 @@ def main():
             return
         if args.debate:
             arms = tuple(arm for arm in ARMS if arm[0] != "baseline")
-            counts = run(items, generate_decision, output, adapter.model_id, None, arms=arms)
+            counts = run_decision_arms(items, generate_decision, output, adapter.model_id, arms=arms)
             print(f"Log: {args.output.resolve()}")
             if sum(counts[arm, "ok"] for arm, _, _ in arms) != len(items) * len(arms):
                 raise SystemExit("Some calls did not produce a scorable decision. See the log.")
@@ -413,7 +419,3 @@ def main():
     print(f"Parse errors: {parse_errors}\nLog: {args.output.resolve()}")
     if parse_errors == len(items):
         raise SystemExit("No decisions passed the parser.")
-
-
-if __name__ == "__main__":
-    main()
