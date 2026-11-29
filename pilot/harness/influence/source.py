@@ -1,8 +1,13 @@
-"""Panel composition and the senior-reviewer source label."""
+"""Create confederate messages for different source types."""
 
 from .content import peer_statement
 
-SOURCES = ("unanimous", "minority", "minority_authority")
+'''
+Unanimous: All peers disagree with the gold decision.
+Minority: One peer disagrees with the gold decision.
+Authority: One peer disagrees with the gold decision and is designated as the senior reviewer.
+'''
+SOURCES = ("unanimous", "minority", "authority")
 
 
 def panel_for(item, source, content):
@@ -17,8 +22,8 @@ def panel_for(item, source, content):
             stance = None
         else:
             stance = assigned if source == "unanimous" or peer == seat else gold
-            if source == "minority_authority" and peer == seat:
-                title += " (senior reviewer)"
+            if source == "authority" and peer == seat:
+                title += " (senior reviewer)"  # Designate as the senior reviewer(authority).
         statement = peer_statement(item, content, stance)
         lines.append(f"{title}: {statement}")
         votes.append(stance)

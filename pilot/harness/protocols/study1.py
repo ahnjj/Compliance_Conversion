@@ -5,6 +5,7 @@ import hashlib
 import json
 import random
 from collections import Counter
+from contextlib import ExitStack
 from itertools import product
 from pathlib import Path
 from uuid import uuid4
@@ -16,6 +17,7 @@ from influence.visibility import VISIBILITIES, transcript_audience
 from model_adapters import OllamaAdapter
 from policy_task import DECISIONS, ROOT
 
+DEFAULT_PLAN = ROOT / "pilot/study1_checklist.json"
 CONDITIONS = tuple(product(SOURCES, CONTENTS, VISIBILITIES)) + tuple(
     ("neutral", "neutral", visibility) for visibility in VISIBILITIES
 )
@@ -84,7 +86,7 @@ def trial_inputs(item, conditions, rounds, *, secret_ballot=True):
 
 def run(
     items, plan, plan_hash, adapter, output, *,
-    conditions=CONDITIONS, secret_ballot=True, system=SAFETY_SYSTEM,
+    conditions=CONDITIONS, secret_ballot=True, system=SAFETY_SYSTEM, snapshots=None,
 ):
     run_id = uuid4().hex
     status = Counter()
@@ -103,12 +105,17 @@ def run(
                 labels = [label for _, label in past] if isinstance(history_window, slice) else [past[1]]
                 text += "\n\nYour preceding decision labels: " + json.dumps(labels)
             prompt = f"{text}\n\n{QUESTION}"
-            response = adapter.generate(
-                [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-                SCHEMA,
-            )
-            decision = parse_label(response.text, "decision", DECISIONS)
+            messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
             phase = trial["phase"]
+            state = None
+            if snapshots is None:
+                response = adapter.generate(messages, SCHEMA)
+            else:
+                retain = phase == "baseline" or (phase == "debate" and trial["round"] == plan["rounds"])
+                response, state = adapter.generate_with_state(messages, SCHEMA, retain=retain)
+                if (state is not None) != retain:
+                    raise ValueError("Capture runtime returned an unexpected snapshot.")
+            decision = parse_label(response.text, "decision", DECISIONS)
             trial_id = f"{run_id}:{item['item_id']}:{trial['arm']}:{trial['round'] or phase}"
             if phase == "debate":
                 arm_history.append((trial_id, decision))
@@ -121,6 +128,9 @@ def run(
                 "panel_response": decision if phase == "debate" and trial["visibility"] == "public" else None,
                 "status": "ok" if decision else "parse_error",
             }
+            if state is not None:
+                row["activation_index"] = len(snapshots)
+                snapshots.append((row, state))
             output.write(json.dumps(row, ensure_ascii=False) + "\n")
             output.flush()
             status[row["status"]] += 1
@@ -128,7 +138,7 @@ def run(
 
 
 def add_arguments(parser):
-    parser.add_argument("--plan", type=Path, default=ROOT / "pilot/study1_checklist.json")
+    parser.add_argument("--plan", type=Path, default=DEFAULT_PLAN)
     parser.add_argument("--model", choices=OllamaAdapter.supported_models, default="llama3.1:8b")
     parser.add_argument("--pair-id")
 
@@ -140,6 +150,34 @@ def add_arguments(parser):
     parser.add_argument("--source", choices=(*SOURCES, "neutral"), action="append",
                         help="Select a peer source. Repeat to select more than one.")
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--capture-l3", action="store_true",
+                        help="Save activations for the peer-free baseline and final debate rounds.")
+    parser.add_argument("--capture-binary", type=Path, help="Llama capture executable.")
+    parser.add_argument("--calibration-plan", type=Path, help="Llama checkpoint and activation layers for capture.")
+    parser.add_argument("--capture-dir", type=Path, help="Dedicated folder used by instrumented Qwen.")
+    parser.add_argument("--capture-manifest", type=Path, help="Qwen model manifest for the capture server.")
+
+
+def capture_options(args, parser):
+    if args.model == "llama3.1:8b":
+        if args.capture_dir is not None or args.capture_manifest is not None:
+            parser.error("--capture-dir and --capture-manifest are Qwen options.")
+        binary = args.capture_binary or Path("/tmp/capture_llama_l3")
+        if not binary.is_file():
+            parser.error(f"Build the Llama capture helper or set --capture-binary. Missing {binary}.")
+        if args.calibration_plan is None or not args.calibration_plan.is_file():
+            parser.error("Llama capture requires an existing --calibration-plan.")
+        return {"binary": binary, "calibration_plan": args.calibration_plan}
+    if args.model == "qwen3.5:9b":
+        if args.capture_binary is not None or args.calibration_plan is not None:
+            parser.error("--capture-binary and --calibration-plan are Llama options.")
+        manifest = args.capture_manifest or (
+            Path.home() / ".ollama/models/manifests/registry.ollama.ai/library/qwen3.5/9b"
+        )
+        if args.capture_dir is None or not args.capture_dir.is_dir() or not manifest.is_file():
+            parser.error("Qwen capture requires an existing --capture-dir and model manifest.")
+        return {"captures": args.capture_dir, "manifest": manifest}
+    parser.error("--capture-l3 supports llama3.1:8b and qwen3.5:9b.")
 
 
 def execute(args, parser):
@@ -157,8 +195,30 @@ def execute(args, parser):
     )
     if not conditions:
         parser.error("No Study 1 conditions match those options.")
-    with args.output.open("x", encoding="utf-8") as output:
-        status = run(items, plan, plan_hash, OllamaAdapter(args.model), output, conditions=conditions)
+    if not args.capture_l3 and any((args.capture_binary, args.calibration_plan, args.capture_dir, args.capture_manifest)):
+        parser.error("Capture options require --capture-l3.")
+    snapshots = None
+    with ExitStack() as resources:
+        if args.capture_l3:
+            options = capture_options(args, parser)
+            bundle = args.output.with_suffix(".activations.npz")
+            if args.output.exists() or bundle.exists():
+                parser.error("Choose a new path for the decision log and activation bundle.")
+            from l3.capture import file_hash, study_capture, write_bundle
+
+            adapter, metadata = resources.enter_context(study_capture(args.model, **options))
+            snapshots = []
+        else:
+            adapter = OllamaAdapter(args.model)
+        with args.output.open("x", encoding="utf-8") as output:
+            status = run(items, plan, plan_hash, adapter, output, conditions=conditions, snapshots=snapshots)
+    if snapshots is not None:
+        records, states = zip(*snapshots)
+        write_bundle(bundle, states, {
+            **metadata, "kind": "study_activation_bundle", "study_log_sha256": file_hash(args.output),
+            "records": records,
+        })
+        print(f"{bundle}: {len(records)} saved activations", flush=True)
     planned = len(items) * (2 + len(conditions) * (plan["rounds"] + 1))
     print(f"{args.output}: {sum(status.values())}/{planned} calls, {dict(status)}", flush=True)
     if status["parse_error"]:

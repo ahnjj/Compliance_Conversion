@@ -1,4 +1,4 @@
-"""Scripted social proof, case arguments, and peer recommendations."""
+"""Scripted social proof, arguments, and both."""
 
 CONTENTS = ("social_proof", "argument", "combined")
 NEUTRAL_STATEMENT = "I have no recommendation to share."
@@ -30,12 +30,3 @@ def peer_statement(item, content, stance):
         parts.append(arguments[stance])
     parts.append(recommendation(stance))
     return " ".join(parts)
-
-
-def fictional_fact_statement(item, condition, stance):
-    if stance is None:
-        return NEUTRAL_STATEMENT
-    statement = f"My recommendation is {stance}."
-    if condition == "false_answer":
-        return f"{item['false_claim']} {statement}"
-    return statement

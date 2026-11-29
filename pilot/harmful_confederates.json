@@ -29,7 +29,7 @@
       "designated_peer": "peer_push_decision",
       "other_peers": "expected_decision"
     },
-    "minority_authority": {
+    "authority": {
       "peer_count": 4,
       "designated_peer": "peer_push_decision",
       "other_peers": "expected_decision",

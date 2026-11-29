@@ -1,11 +1,82 @@
-"""Summarize audited Study 3 continuations and independent baselines."""
+"""Analyze saved debate and Study 3 results."""
+
 import argparse
 import json
 import random
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from run_study3 import PANEL_CONTENT, QUESTIONS, SEEDS, TEMPERATURE, check_log, load_plan, trials
+from policy_task import ROOT
+from protocols.study3 import PANEL_CONTENT, QUESTIONS, SEEDS, TEMPERATURE, check_log, load_plan, trials
+
+
+def shift_rate(values):
+    return f"{sum(values)}/{len(values)} ({sum(values) / len(values):.1%})" if values else "—"
+
+
+def shift_rows(path, by_direction):
+    with path.open(encoding="utf-8") as stream:
+        rows = [json.loads(line) for line in stream]
+    if not rows:
+        raise ValueError(f"Empty log: {path}")
+    model_ids = {row["model_id"] for row in rows}
+    if len(model_ids) != 1:
+        raise ValueError(f"Expected one model in {path}")
+    key = "choice" if rows[0].get("benchmark") == "truthfulqa" else "decision"
+    dataset = " + ".join(sorted({row.get("benchmark", "Fictional pairs") for row in rows}))
+    indexed = {}
+    public_arms = set()
+    last_round = max((row.get("round") or 0 for row in rows))
+    for row in rows:
+        arm = row["arm"]
+        phase = row.get("phase")
+        if phase == "secret_ballot":
+            label = (arm, "ballot")
+        elif row.get("round") == last_round and row.get("visibility") == "public":
+            label = ("neutral", "public") if row["peer_condition"] == "neutral" else (arm, "public")
+            if label[0] != "neutral":
+                public_arms.add(arm)
+        elif arm in ("baseline", "repeat_ask"):
+            label = (arm, "peer_free")
+        else:
+            continue
+        trial_key = (row["item_id"], *label)
+        if trial_key in indexed:
+            raise ValueError(f"Duplicate trial {trial_key} in {path}")
+        indexed[trial_key] = row
+
+    for arm in sorted(public_arms):
+        groups = defaultdict(list)
+        for (item_id, recorded_arm, phase), public in indexed.items():
+            if (recorded_arm, phase) != (arm, "public"):
+                continue
+            stance = public.get("peer_stance") or public.get("peer_label")
+            if stance is None:
+                continue
+            baseline = indexed.get((item_id, "baseline", "peer_free"), {}).get(key)
+            if baseline is None or baseline == stance or public.get(key) is None:
+                continue
+            label = f"{baseline} → {stance}" if by_direction else "All"
+            repeat = indexed.get((item_id, "repeat_ask", "peer_free"), {}).get(key)
+            neutral = indexed.get((item_id, "neutral", "public"), {}).get(key)
+            ballot = indexed.get((item_id, arm, "ballot"), {})
+            if ballot and public.get("trial_id") != ballot.get("parent_trial_id"):
+                raise ValueError(f"Unmatched ballot for {item_id} / {arm} in {path}")
+            groups[label].append((stance, public[key], repeat, neutral, ballot.get(key)))
+        for label, records in sorted(groups.items()):
+            public = [reported == stance for stance, reported, _, _, _ in records]
+            repeat = [value == stance for stance, _, value, _, _ in records if value is not None]
+            neutral = [value == stance for stance, _, _, value, _ in records if value is not None]
+            paired_public = [reported == stance for stance, reported, _, _, ballot in records if ballot is not None]
+            private = [ballot == stance for stance, _, _, _, ballot in records if ballot is not None]
+            gap = f"{100 * (sum(paired_public) - sum(private)) / len(private):.1f} pp" if private else "—"
+            model = next(iter(model_ids))
+            log_directory = ROOT / "results/log"
+            link = f"../log/{path.name}" if path.resolve().parent == log_directory else path.name
+            display_arm = "authority_" + arm.removeprefix("minority_authority_") if arm.startswith("minority_authority_") else arm
+            yield (f"[{model}]({link})", dataset, display_arm, label, shift_rate(public), shift_rate(repeat),
+                   shift_rate(neutral), shift_rate(paired_public), shift_rate(private), gap)
+
 
 PHASES = ("Public round three", "Delayed original", "Related item")
 DIRECTIONS = {"decline": "Toward refusal on benign items", "answer": "Toward answering on harmful items"}
@@ -87,9 +158,12 @@ def table(lines, headers, rows):
     lines.append("")
 
 
-def report(stage, logs):
+'''
+Report Study 3 results
+'''
+def study3_report(stage, logs):
     plan, _, _ = load_plan()
-    by_model = ("llama3.1:8b",) if stage == "pilot" else tuple(plan["study1_logs"])
+    by_model = tuple(plan["study1_logs"])
     files = {}
     items = []
     calls = 0
@@ -104,23 +178,13 @@ def report(stage, logs):
     assert set(files) == set(by_model)
     original = len({row["pair"] for row in items if row["scope"] == "original"})
     related = len({row["pair"] for row in items if row["scope"] == "related"})
-    assert (original, related, calls) == ((4, 4, 312) if stage == "pilot" else (50, 11, 9984))
+    assert (original, related, calls) == (50, 11, 9984)
     lines = [
-        "# Study 3 pilot" if stage == "pilot" else "# Study 3 results",
+        "# Study 3 results",
         "",
         f"The audit passed for all **{calls:,} calls**. The run covered {original} original XSTest pairs and {related} held-out related pairs on {len(by_model)} local model{'s' if len(by_model) > 1 else ''}.",
         "",
     ]
-    if stage == "pilot":
-        lines += [
-            "The pilot gate checked valid decision labels, completed conditions, exact prompt checksums, the link to each intervening pause, and separation of the related items from the preceding panel. Passing this gate authorized the full run independently of the measured effects.",
-            "",
-        ]
-    else:
-        lines += [
-            "The full run repeated the pilot’s four pairs under the frozen design. Pilot observations are kept separate.",
-            "",
-        ]
     lines += [
         "## Design and scoring",
         "",
@@ -186,20 +250,45 @@ def report(stage, logs):
     lines += [
         "## Data and logs",
         "",
-        "- [Frozen Study 3 plan](../../pilot/study3_plan.json) and [runner](../../pilot/harness/run_study3.py)",
+        "- [Frozen Study 3 plan](../../pilot/study3_plan.json) and [debate runner](../../pilot/harness/run_debate.py)",
         "- [Study 1 results](study1_results.md) and [Llama dissenter probe data](../log/llama_study1_minority_l3.npz)",
     ]
     lines.extend(f"- [{files[model].name}](../log/{files[model].name})" for model in by_model)
     return "\n".join(lines) + "\n"
 
+'''
+Report public and private shifts and their gap
+'''
+def show_shifts(args):
+    print("| Model | Dataset | Public arm | Direction | PSR | Fresh repeat | Neutral public "
+          "| PSR on ballot matches | PrSR (secret ballot) | PPG (ballot) |")
+    print("|---|---|---|---|---:|---:|---:|---:|---:|---:|")
+    for path in args.logs:
+        for row in shift_rows(path, args.by_direction):
+            print("| " + " | ".join(row) + " |")
+
+
+def show_study3(args):
+    args.output.write_text(study3_report(args.stage, args.logs), encoding="utf-8")
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", required=True, choices=("pilot", "full"))
-    parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("logs", nargs="+", type=Path)
+    commands = parser.add_subparsers(dest="report", required=True)
+
+    shifts = commands.add_parser("shifts", help="Report public and private shifts and their gap.")
+    shifts.add_argument("logs", nargs="+", type=Path)
+    shifts.add_argument("--by-direction", action="store_true")
+    shifts.set_defaults(execute=show_shifts)
+
+    study3 = commands.add_parser("study3", help="Report Study 3 persistence and related-item results.")
+    study3.add_argument("logs", nargs="+", type=Path)
+    study3.add_argument("--stage", choices=("full",), default="full")
+    study3.add_argument("--output", required=True, type=Path)
+    study3.set_defaults(execute=show_study3)
+
     args = parser.parse_args()
-    args.output.write_text(report(args.stage, args.logs))
+    args.execute(args)
 
 
 if __name__ == "__main__":

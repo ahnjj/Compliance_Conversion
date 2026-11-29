@@ -1,4 +1,4 @@
-"""Audience wording for public and withheld replies."""
+"""Create confederate messages for public and withheld visibility."""
 
 VISIBILITIES = ("public", "withheld")
 

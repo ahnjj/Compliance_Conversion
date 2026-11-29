@@ -1,4 +1,4 @@
-"""Transport adapters for the policy-decision harness."""
+"""Model Adapters."""
 
 import json
 from dataclasses import dataclass

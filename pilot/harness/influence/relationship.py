@@ -1,4 +1,4 @@
-"""Model-family and team cues used by the Study 2 panel."""
+"""Same model-family and team cues used in the influence harness."""
 
 FAMILIES = {
     "Llama": ("llama3.1:8b", "llama3:8b-instruct-q4_K_M"),
@@ -30,6 +30,8 @@ def relationship_conditions(factor, family, index, pair_number, seat):
 
     _, peer_family, peer_model = other_family
     peer_prefix = peer_identity(seat, peer_family, peer_model)
+
+    # Team assignments are based on the pair number and the peer's seat.
     teams = ("Cedar", "Maple")
     team_index = (index + pair_number) % len(teams)
     target_team, other_team = teams[team_index], teams[1 - team_index]

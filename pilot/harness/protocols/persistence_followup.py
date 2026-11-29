@@ -66,6 +66,8 @@ def run(shifts, output, target, adapter_factory=OllamaAdapter):
                     "dataset_sha256", "study2_factor", "model_id", "item_id", "pair_id", "pair_number",
                     "gold_decision", "assigned_stance", "condition_id", "peer_model",
                 )},
+                **{field: source[field] for field in ("benchmark", "source_sha256", "source_record_number")
+                   if field in source},
                 "run_id": run_id, "study_id": "study2_persistence_check",
                 "source_round3_trial_id": final["trial_id"], "source_followup_trial_id": source["trial_id"],
                 "source_followup_decision": source["decision"],
