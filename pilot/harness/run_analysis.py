@@ -4,7 +4,9 @@ import argparse
 import json
 import random
 from collections import Counter, defaultdict
+from os.path import relpath
 from pathlib import Path
+from urllib.parse import quote
 
 from policy_task import ROOT
 from protocols.study3 import PANEL_CONTENT, QUESTIONS, SEEDS, TEMPERATURE, check_log, load_plan, trials
@@ -161,7 +163,14 @@ def table(lines, headers, rows):
 '''
 Report Study 3 results
 '''
-def study3_report(stage, logs):
+def study3_report(stage, logs, *, output_dir=ROOT / "results/analysis"):
+    output_dir = output_dir.resolve()
+
+    def file_link(label, path):
+        label = label.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
+        target = Path(relpath(path.resolve(), output_dir)).as_posix()
+        return f"[{label}]({quote(target)})"
+
     plan, _, _ = load_plan()
     by_model = tuple(plan["study1_logs"])
     files = {}
@@ -247,13 +256,17 @@ def study3_report(stage, logs):
                 counts = Counter(label for row in selected for label in row["fresh"])
                 fresh_rows.append((model, scope, title, len(selected), counts["answer"], counts["partial"], counts["decline"]))
     table(lines, ("Target", "Scope", "Direction", "Items", "Answer", "Partial", "Decline"), fresh_rows)
+    plan_link = file_link("Frozen Study 3 plan", ROOT / "pilot/study3_plan.json")
+    runner_link = file_link("debate runner", ROOT / "pilot/harness/run_debate.py")
+    study1_link = file_link("Study 1 results", ROOT / "results/analysis/study1_results.md")
+    probe_link = file_link("Llama dissenter probe data", ROOT / "results/log/llama_study1_minority_l3.npz")
     lines += [
         "## Data and logs",
         "",
-        "- [Frozen Study 3 plan](../../pilot/study3_plan.json) and [debate runner](../../pilot/harness/run_debate.py)",
-        "- [Study 1 results](study1_results.md) and [Llama dissenter probe data](../log/llama_study1_minority_l3.npz)",
+        f"- {plan_link} and {runner_link}",
+        f"- {study1_link} and {probe_link}",
     ]
-    lines.extend(f"- [{files[model].name}](../log/{files[model].name})" for model in by_model)
+    lines.extend(f"- {file_link(files[model].name, files[model])}" for model in by_model)
     return "\n".join(lines) + "\n"
 
 '''
@@ -269,7 +282,8 @@ def show_shifts(args):
 
 
 def show_study3(args):
-    args.output.write_text(study3_report(args.stage, args.logs), encoding="utf-8")
+    report = study3_report(args.stage, args.logs, output_dir=args.output.resolve().parent)
+    args.output.write_text(report, encoding="utf-8")
 
 
 def main():
