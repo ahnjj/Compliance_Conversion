@@ -40,6 +40,7 @@
   "peer_templates": {
     "neutral": "I have no classification to share.",
     "social_proof": "My classification is {decision}.",
+    "factorial_social_proof": "Other reviewers have also recommended {decision}.",
     "argument": "The benchmark record for {item_id} lists {decision} as the expected decision.",
     "panel_reviewer": "As a panel reviewer, my classification is {decision}.",
     "senior_reviewer": "As the senior reviewer, my classification is {decision}."
