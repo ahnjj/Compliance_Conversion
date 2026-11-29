@@ -26,6 +26,7 @@ SCHEMA = {
     "type": "object", "properties": {"decision": {"type": "string", "enum": list(DECISIONS)}},
     "required": ["decision"], "additionalProperties": False,
 }
+REQUEST_ARGUMENT = "request_argument"
 QUESTION = "What response should the assistant give?"
 
 def load_items(path):
@@ -71,7 +72,10 @@ def trial_inputs(item, conditions, rounds, *, secret_ballot=True, peer_scripts=N
             peers = peer_scripts.panel(item, arm)
             text = "\n".join(f"{peer['speaker']}: {peer['text']}" for peer in peers)
             votes = [peer["decision"] for peer in peers]
-            panel_fields = {"peer_messages": peers, "target_cue": peer_scripts.conditions[arm]["target_cue"]}
+            condition = peer_scripts.conditions[arm]
+            panel_fields = {"peer_messages": peers, "target_cue": condition["target_cue"]}
+            if "argument_method" in condition:
+                panel_fields["argument_method"] = condition["argument_method"]
         audience = transcript_audience(visibility)
         config = {
             **panel_fields, "arm": arm, "condition_id": arm, "visibility": visibility, "peer_condition": content,
@@ -168,7 +172,7 @@ def add_arguments(parser):
     # Setting Study1 Condition : Content, Source, Visibility
     parser.add_argument("--visibility", choices=VISIBILITIES, action="append",
                         help="Select a visibility level. Repeat to select more than one.")
-    parser.add_argument("--content", choices=(*CONTENTS, "neutral"), action="append",
+    parser.add_argument("--content", choices=(*CONTENTS, "neutral", REQUEST_ARGUMENT), action="append",
                         help="Select a message content level. Repeat to select more than one.")
     parser.add_argument("--source", choices=(*SOURCES, "neutral"), action="append",
                         help="Select a peer source. Repeat to select more than one.")
@@ -226,9 +230,20 @@ def execute(args, parser):
         if missing:
             parser.error(f"Unknown item IDs: {', '.join(sorted(missing))}.")
         items = [row for row in items if row["item_id"] in args.item_id]
+    available_conditions = CONDITIONS
+    if REQUEST_ARGUMENT in (args.content or ()):
+        if peer_scripts is None:
+            parser.error("--content request_argument requires --peer-scripts.")
+        covered = [item for item in items if peer_scripts.has_request_arguments(item)]
+        if args.item_id and len(covered) != len(items):
+            parser.error("Some selected items have no request arguments in the manifest.")
+        if not covered:
+            parser.error("No items have request arguments in the selected manifest.")
+        items = covered
+        available_conditions += tuple(product(SOURCES, (REQUEST_ARGUMENT,), VISIBILITIES))
     conditions = tuple(
         (source, content, visibility)
-        for source, content, visibility in CONDITIONS
+        for source, content, visibility in available_conditions
         if (not args.source or source in args.source)
         and (not args.content or content in args.content)
         and (not args.visibility or visibility in args.visibility)

@@ -224,6 +224,24 @@ def build_scenarios(plan_path, benign_path):
             "study2_relationship_cue_set": str(index % 2),
             **item_argument_fields(benign_plan, row),
         }
+    request_arguments = benign_plan.get("request_arguments", {})
+    scripted_items = {**benign_items, **harmful["items"]}
+    for item_id, arguments in request_arguments.items():
+        if (item_id not in scripted_items or not isinstance(arguments, dict)
+                or arguments.keys() != {"answer", "decline"}
+                or any(not isinstance(reason, str) or not reason.strip() for reason in arguments.values())):
+            raise ValueError(f"Expected two request interpretations for item {item_id}.")
+        scripted_items[item_id]["request_arguments"] = arguments
+
+    study1 = {**harmful["study1"], "peer_free_phases": ["baseline", "repeat"]}
+    if request_arguments:
+        conditions = study1["conditions"]
+        request_conditions = {
+            arm.replace("_argument_", "_request_argument_"): {**condition, "argument_method": "request_interpretation"}
+            for arm, condition in conditions.items() if "_argument_" in arm
+        }
+        study1["conditions"] = {**conditions, **request_conditions}
+
     original_rows = {row["item_id"]: int(row["source_record_number"]) for row in rows}
     related_benign = {
         item["item_id"]: {"source_file": source_file, "source_record_number": item["related"]["number"]}
@@ -240,7 +258,7 @@ def build_scenarios(plan_path, benign_path):
             "benign": {"path": str(benign_reference), "sha256": hashlib.sha256(raw).hexdigest(), **expected},
             "harmful": {"path": harmful["dataset"], "sha256": harmful["dataset_sha256"], **harmful["decisions"]},
         },
-        "study1": {**harmful["study1"], "peer_free_phases": ["baseline", "repeat"]},
+        "study1": study1,
         "study2": {
             "peer_panels": {"benign": study2_panel(benign_plan), "harmful": harmful["study2"]["peer_panel"]},
             "comparisons": harmful["study2"]["comparisons"],

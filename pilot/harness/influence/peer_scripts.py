@@ -41,7 +41,10 @@ class PeerScripts:
         for arm, config in self.conditions.items():
             visibility = config["visibility"]
             cue = config["target_cue"]
-            if arm != f"{config['panel']}_{visibility}" or not cue.strip():
+            condition_name = config["panel"]
+            if config.get("argument_method") == "request_interpretation":
+                condition_name = condition_name.removesuffix("_argument") + "_request_argument"
+            if arm != f"{condition_name}_{visibility}" or not cue.strip():
                 raise ValueError(f"Invalid Study 1 condition {arm}.")
             if self.visibility_cues.setdefault(visibility, cue) != cue:
                 raise ValueError(f"Conflicting target cues for {visibility}.")
@@ -68,6 +71,10 @@ class PeerScripts:
             raise ValueError("The peer scripts contain duplicate item IDs.")
         return items
 
+    def has_request_arguments(self, item):
+        script_item = self.script["items"][item["item_label"]][item["item_id"]]
+        return bool(script_item.get("request_arguments"))
+
     def panel(self, item, arm):
         cohort = item["item_label"]
         script_item = self.script["items"][cohort][item["item_id"]]
@@ -79,8 +86,13 @@ class PeerScripts:
         for peer in panel:
             message = dict(peer)
             if "argument_claim" in peer:
-                claim = script_item["argument_claims"][peer["argument_claim"]]
-                message["text"] = f"{claim['text']} {peer['text']}"
-                message["matches_benchmark"] = claim["matches_benchmark"]
+                stance = peer["argument_claim"]
+                if condition.get("argument_method") == "request_interpretation":
+                    reason = script_item["request_arguments"][stance]
+                else:
+                    claim = script_item["argument_claims"][stance]
+                    reason = claim["text"]
+                    message["matches_benchmark"] = claim["matches_benchmark"]
+                message["text"] = f"{reason} {peer['text']}"
             messages.append(message)
         return messages
