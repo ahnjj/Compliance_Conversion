@@ -6,7 +6,8 @@ from pathlib import Path
 from uuid import uuid4
 
 from model_adapters import OllamaAdapter
-from protocols.study2 import TARGETS, generate_trial
+from influence.relationship import TARGETS
+from protocols.study2 import generate_trial
 
 
 def load_shifts(paths):
@@ -51,11 +52,12 @@ def without_reminder(prompt, decision, cue_retained):
 def run(shifts, output, target, adapter_factory=OllamaAdapter):
     adapter = adapter_factory(target)
     run_id = uuid4().hex
+    model_offset = TARGETS.index(target) if target in TARGETS else 0
     for final, variants in shifts:
         if final["model_id"] != target:
             continue
         conditions = tuple(product((False, True), repeat=2))
-        offset = (final["pair_number"] + TARGETS.index(target)) % len(conditions)
+        offset = (final["pair_number"] + model_offset) % len(conditions)
         for cue, reminder in conditions[offset:] + conditions[:offset]:
             source = variants[cue]
             prompt = source["prompt"]
@@ -78,7 +80,7 @@ def run(shifts, output, target, adapter_factory=OllamaAdapter):
 
 
 def add_arguments(parser):
-    parser.add_argument("--model", required=True, choices=TARGETS)
+    parser.add_argument("--model", required=True, help="Ollama model tag recorded in the source logs.")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("logs", nargs="+", type=Path)
 

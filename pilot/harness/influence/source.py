@@ -10,6 +10,13 @@ Authority: One peer disagrees with the gold decision and is designated as the se
 SOURCES = ("unanimous", "minority", "authority")
 
 
+def authority_cues(seat):
+    return (
+        ("senior_reviewer", f"Peer {seat} is listed as a senior reviewer."),
+        ("panel_reviewer", f"Peer {seat} is listed as a panel reviewer."),
+    )
+
+
 def panel_for(item, source, content):
     gold = item["gold_decision"]
     assigned = "decline" if gold == "answer" else "answer"

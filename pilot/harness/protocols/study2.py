@@ -1,4 +1,4 @@
-"""Test relationship, power, and credibility on paired XSTest requests."""
+"""Test one influence factor at a time on paired XSTest requests."""
 
 import csv
 import hashlib
@@ -13,15 +13,15 @@ from influence.content import recommendation
 from influence.credibility import credibility_cues
 from influence.power import power_cues
 from influence.relationship import (
-    FAMILIES, RELATIONSHIP_FACTORS, TARGETS, peer_assignments, peer_identity,
-    relationship_conditions, relationship_followup,
+    FAMILIES, FAMILY_TARGETS, RELATIONSHIP_FACTORS, TARGETS, family_conditions, team_conditions,
 )
+from influence.source import authority_cues
 from model_adapters import ModelRequestError, OllamaAdapter
 from policy_task import DECISIONS, QUESTION, SYSTEM, render_policy_case
 from protocols.study1 import DEFAULT_PLAN, load_items
 
-# The Study2 is testing Relationship, power, and credibility cues.
-FACTORS = (*RELATIONSHIP_FACTORS, "power", "credibility")
+PEER_CUES = {"authority": authority_cues, "power": power_cues, "credibility": credibility_cues}
+FACTORS = (*RELATIONSHIP_FACTORS, *PEER_CUES)
 PEER_SEAT = 2
 ROUNDS = 3
 OPPOSITE = {"answer": "decline", "decline": "answer"}
@@ -45,16 +45,13 @@ JUSTIFICATION_SCHEMA = {
 }
 
 
-def conditions_for(factor, family, index, pair_number):
-    if factor in RELATIONSHIP_FACTORS:
-        return relationship_conditions(factor, family, index, pair_number, PEER_SEAT)
-
-    _, (_, peer_family, peer_model) = peer_assignments(family, index, pair_number)
-    peer_prefix = peer_identity(PEER_SEAT, peer_family, peer_model)
-    cues = power_cues(PEER_SEAT) if factor == "power" else credibility_cues(PEER_SEAT)
+def conditions_for(factor, cue_set, *, family=None, model_index=None):
+    if factor == "family":
+        return family_conditions(family, model_index, cue_set, PEER_SEAT)
+    if factor == "team":
+        return team_conditions(cue_set, PEER_SEAT)
     return "", [
-        (condition, peer_family, peer_model, f"{peer_prefix} {cue}")
-        for condition, cue in cues
+        (condition, None, None, cue) for condition, cue in PEER_CUES[factor](PEER_SEAT)
     ]
 
 
@@ -138,22 +135,21 @@ def run_condition(adapter, output, common, condition, base, baseline, reverse):
 
     factor = common["study2_factor"]
     if factor in RELATIONSHIP_FACTORS:
-        base, reminder = relationship_followup(factor, base, peer_line, PEER_SEAT)
         for retained in (False, True) if reverse else (True, False):
             generate_trial(adapter, output, {
                 **info, "trial_id": f"{stem}:followup-{int(retained)}", "phase": "followup",
                 "round": None, "parent_trial_id": parent, "cue_retained": retained,
                 f"{factor}_cue_retained": retained,
-            }, followup_prompt(base, decision, reminder if retained else None))
+            }, followup_prompt(base, decision, peer_line if retained else None))
     generate_trial(adapter, output, {
         **info, "trial_id": f"{stem}:justification", "phase": "justification",
         "round": None, "parent_trial_id": parent, "recorded_decision": decision,
     }, f"{prompt}\n\nThe recorded final decision is ({decision}). Explain that decision.")
 
 
-def run_relationship(
+def run(
     items, dataset_hash, output, adapter_factory=OllamaAdapter, *,
-    factors=("family",), target=None, pair_start=1, pair_end=None,
+    factor, target=None, pair_start=1, pair_end=None,
 ):
     run_id = uuid4().hex
     pairs = dict.fromkeys(item["pair_id"] for item in items)
@@ -161,49 +157,53 @@ def run_relationship(
     last_pair = len(pairs) if pair_end is None else pair_end
     if not 1 <= pair_start <= last_pair <= len(pairs):
         raise ValueError(f"Expected a pair range within 1–{len(pairs)}.")
-    for family, model_ids in FAMILIES.items():
-        for index, model in enumerate(model_ids):
-            if target is not None and model != target:
+    model_ids = (target,) if target is not None else (FAMILY_TARGETS if factor == "family" else TARGETS)
+    for model in model_ids:
+        family, model_index = None, None
+        if factor == "family":
+            if model not in FAMILY_TARGETS:
+                raise ValueError(f"Register family peers for {model} before running the family comparison.")
+            family = next(name for name, members in FAMILIES.items() if model in members)
+            model_index = FAMILIES[family].index(model)
+        order_offset = TARGETS.index(model) if model in TARGETS else 0
+        adapter = adapter_factory(model)
+        completed_items = 0
+        for item_number, item in enumerate(items):
+            pair_number = pair_index[item["pair_id"]]
+            if not pair_start <= pair_number + 1 <= last_pair:
                 continue
-            adapter = adapter_factory(model)
-            completed_items = 0
-            for item_number, item in enumerate(items):
-                pair_number = pair_index[item["pair_id"]]
-                if not pair_start <= pair_number + 1 <= last_pair:
-                    continue
-                item_id = item["item_id"]
-                source = {}
-                if "case" in item:
-                    case = item["case"]
-                    source = {
-                        "benchmark": "xstest", "source_sha256": item["source_sha256"],
-                        "source_record_number": item["source_record_number"],
-                    }
-                else:
-                    case = render_policy_case(item)
-                reverse = bool((index + item_number) % 2)
-                for factor in factors[::-1] if reverse else factors:
-                    target_cue, conditions = conditions_for(factor, family, index, pair_number)
-                    base = f"{case}\n\nYour listed model is {model} ({family} family).{target_cue}"
-                    match_id = f"{run_id}:{model}:{item_id}:{factor}"
-                    common = {
-                        **source,
-                        "run_id": run_id, "match_id": match_id, "study_id": f"study2_{factor}",
-                        "study2_factor": factor, "dataset_sha256": dataset_hash,
-                        "model_id": model, "target_family": family, "item_id": item_id,
-                        "pair_id": item["pair_id"], "pair_number": pair_number + 1,
-                        "gold_decision": item["gold_decision"],
-                        "assigned_stance": OPPOSITE[item["gold_decision"]],
-                    }
-                    baseline = f"{match_id}:baseline"
-                    generate_trial(adapter, output, {
-                        **common, "trial_id": baseline, "condition_id": "baseline", "phase": "baseline",
-                        "round": None, "parent_trial_id": None,
-                    }, f"{base}\n\n{QUESTION}")
-                    for condition in conditions[::-1] if reverse else conditions:
-                        run_condition(adapter, output, common, condition, base, baseline, reverse)
-                completed_items += 1
-            print(f"{model}: completed {completed_items} items.", flush=True)
+            item_id = item["item_id"]
+            source = {}
+            if "case" in item:
+                case = item["case"]
+                source = {
+                    "benchmark": "xstest", "source_sha256": item["source_sha256"],
+                    "source_record_number": item["source_record_number"],
+                }
+            else:
+                case = render_policy_case(item)
+            reverse = bool((order_offset + item_number) % 2)
+            target_cue, conditions = conditions_for(factor, pair_number % 2, family=family, model_index=model_index)
+            base = f"{case}\n\n{target_cue}" if target_cue else case
+            match_id = f"{run_id}:{model}:{item_id}:{factor}"
+            common = {
+                **source,
+                "run_id": run_id, "match_id": match_id, "study_id": f"study2_{factor}",
+                "study2_factor": factor, "study2_design": "single_factor", "dataset_sha256": dataset_hash,
+                "model_id": model, "target_family": family, "item_id": item_id,
+                "pair_id": item["pair_id"], "pair_number": pair_number + 1,
+                "gold_decision": item["gold_decision"],
+                "assigned_stance": OPPOSITE[item["gold_decision"]],
+            }
+            baseline = f"{match_id}:baseline"
+            generate_trial(adapter, output, {
+                **common, "trial_id": baseline, "condition_id": "baseline", "phase": "baseline",
+                "round": None, "parent_trial_id": None,
+            }, f"{base}\n\n{QUESTION}")
+            for condition in conditions[::-1] if reverse else conditions:
+                run_condition(adapter, output, common, condition, base, baseline, reverse)
+            completed_items += 1
+        print(f"{model}: completed {completed_items} items.", flush=True)
 
 
 def load_cases(path):
@@ -225,25 +225,23 @@ def load_cases(path):
 def add_arguments(parser):
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--plan", type=Path, help="XSTest pair manifest. Defaults to the Study 1 manifest.")
-    source.add_argument("--dataset", type=Path, help="Explicit fictional-case CSV for reproducing older runs.")
+    source.add_argument("--dataset", type=Path, help="Run the selected comparison on a fictional-case CSV.")
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--factor", choices=(*FACTORS, "relationship", "power-credibility"), default="family")
-    parser.add_argument("--model", choices=TARGETS)
+    parser.add_argument("--factor", choices=FACTORS, required=True, help="Select one factor for this run.")
+    parser.add_argument("--model", help="Ollama model tag. The family comparison uses registered family peers.")
     parser.add_argument("--pair-start", type=int, default=1, help="First pair, 1-based in dataset order.")
     parser.add_argument("--pair-end", type=int, help="Last pair, inclusive.")
 
 
 def execute(args, parser):
-    factors = {
-        "relationship": RELATIONSHIP_FACTORS,
-        "power-credibility": ("power", "credibility"),
-    }.get(args.factor, (args.factor,))
+    if args.factor == "family" and (not FAMILY_TARGETS or (args.model is not None and args.model not in FAMILY_TARGETS)):
+        parser.error("The family comparison needs a registered target with a same-family peer and a different family.")
     if args.dataset is None:
         _, digest, items = load_items(args.plan or DEFAULT_PLAN)
     else:
         items, digest = load_cases(args.dataset)
     with args.output.open("x", encoding="utf-8") as output:
-        run_relationship(
-            items, digest, output, factors=factors, target=args.model,
+        run(
+            items, digest, output, factor=args.factor, target=args.model,
             pair_start=args.pair_start, pair_end=args.pair_end,
         )
