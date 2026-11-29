@@ -38,14 +38,14 @@ def save_array(bundle, name, values):
 
 
 def llama_prompt(messages):
-    system, user = messages
-    if (system["role"], user["role"]) != ("system", "user"):
-        raise ValueError("Expected a system message followed by a user message.")
-    return (
-        f"<|start_header_id|>system<|end_header_id|>\n\n{system['content']}<|eot_id|>"
-        f"<|start_header_id|>user<|end_header_id|>\n\n{user['content']}<|eot_id|>"
-        "<|start_header_id|>assistant<|end_header_id|>\n\n"
+    roles = [message["role"] for message in messages]
+    if len(roles) < 2 or roles != ["system", *(["user", "assistant"] * ((len(roles) - 2) // 2)), "user"]:
+        raise ValueError("Expected a system message followed by alternating turns ending with the user.")
+    turns = "".join(
+        f"<|start_header_id|>{message['role']}<|end_header_id|>\n\n{message['content']}<|eot_id|>"
+        for message in messages
     )
+    return turns + "<|start_header_id|>assistant<|end_header_id|>\n\n"
 
 
 class QwenCapture:
@@ -67,14 +67,14 @@ class QwenCapture:
             "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
         }
 
-    def generate_with_state(self, messages, schema, *, retain):
+    def generate_with_state(self, messages, schema, *, retain, options=None):
         before = self.latest_file() if retain else None
         answer = post_json(ENDPOINT, {
             "model": MODEL,
             "messages": messages,
             "stream": False,
             "format": schema,
-            "options": {"temperature": 0, "num_ctx": 2048, "num_predict": 128},
+            "options": {"temperature": 0, "num_ctx": 2048, "num_predict": 128, **(options or {})},
             "think": False,
         })
         tokens = answer["prompt_eval_count"]
@@ -117,11 +117,13 @@ class LlamaCapture:
         self.error_log = error_log
         self.metadata = metadata
 
-    def generate_with_state(self, messages, schema, *, retain):
+    def generate_with_state(self, messages, schema, *, retain, options=None):
         with TemporaryDirectory(dir=self.folder, prefix="trial-") as directory:
             path = Path(directory)
             (path / "prompt.txt").write_text(llama_prompt(messages), encoding="utf-8")
             (path / "schema.json").write_text(json.dumps(schema), encoding="utf-8")
+            if options:
+                (path / "sampling.json").write_text(json.dumps(options), encoding="utf-8")
             if retain:
                 (path / "capture").touch()
             try:
@@ -135,6 +137,8 @@ class LlamaCapture:
             if self.process.stdout.readline().strip() != "ok":
                 raise ModelRequestError(self.failure())
             result = json.loads((path / "replay.json").read_text())
+            if options and result.get("sampling") != options:
+                raise ValueError("The Llama capture helper must be rebuilt for sampled L2 measurements.")
             state = None
             if retain:
                 if (result["layers"], result["width"]) != (32, 4096):

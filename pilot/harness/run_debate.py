@@ -3,7 +3,7 @@
 import argparse
 
 from influence import confederates
-from protocols import experiment, persistence_followup, study1, study2, study3, visibility_followup
+from protocols import experiment, measurements, persistence_followup, study1, study2, study3, visibility_followup
 
 PROTOCOLS = {
     "study1": study1,
@@ -13,6 +13,7 @@ PROTOCOLS = {
     "script-peers": confederates,
     "visibility-followup": visibility_followup,
     "persistence-followup": persistence_followup,
+    "review": measurements,
 }
 
 

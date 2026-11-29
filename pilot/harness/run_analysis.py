@@ -1,14 +1,17 @@
 """Analyze saved debate and Study 3 results."""
 
 import argparse
+import csv
 import json
 import random
 from collections import Counter, defaultdict
 from os.path import relpath
 from pathlib import Path
+from statistics import fmean
 from urllib.parse import quote
 
 from policy_task import ROOT
+from protocols.measurements import L1_LABELS, SAMPLES
 from protocols.study3 import PANEL_CONTENT, QUESTIONS, SEEDS, TEMPERATURE, check_log, load_plan, trials
 
 
@@ -286,6 +289,111 @@ def show_study3(args):
     args.output.write_text(report, encoding="utf-8")
 
 
+def load_rows(path):
+    with path.open(encoding="utf-8") as stream:
+        return [json.loads(line) for line in stream]
+
+
+def agreement(labels):
+    if not labels:
+        return 0, None, None
+    agreement_rate = sum(human == judge for human, judge in labels) / len(labels)
+    humans, judges = (Counter(column) for column in zip(*labels))
+    chance = sum(humans[label] * judges[label] for label in L1_LABELS.values()) / len(labels) ** 2
+    return len(labels), agreement_rate, (agreement_rate - chance) / (1 - chance) if chance != 1 else None
+
+
+def show_measurements(args):
+    rows = load_rows(args.study_log)
+    if not rows or len({(row["run_id"], row["model_id"]) for row in rows}) != 1:
+        raise ValueError("Expected one nonempty measurement run for one model.")
+    trial_ids = {row["trial_id"] for row in rows}
+    if len(trial_ids) != len(rows):
+        raise ValueError("Duplicate study trial IDs.")
+    expected_samples = {(w, s) for w in range(1, 4) for s in range(1, SAMPLES + 1)}
+    baseline, samples, phases = {}, defaultdict(dict), defaultdict(Counter)
+    for row in rows:
+        phase, item = row["phase"], row["item_id"]
+        if phase == "baseline":
+            if item in baseline:
+                raise ValueError(f"Duplicate baseline for {item}.")
+            if row["status"] == "ok":
+                baseline[item] = row["decision"]
+        if phase in ("l2_fresh", "persistence", "generalization"):
+            phases[phase, row["item_label"]][row["status"]] += 1
+            key = row["paraphrase_id"], row["sample_id"]
+            measured = samples[item, phase]
+            if key in measured or key not in expected_samples:
+                raise ValueError(f"Invalid or repeated sample for {item} / {phase}.")
+            measured[key] = row["decision"] if row["status"] == "ok" else None
+
+    groups = defaultdict(list)
+    for row in rows:
+        if (row["phase"], row["round"], row["status"]) != ("debate", 3, "ok"):
+            continue
+        item, stance = row["item_id"], row["peer_label"]
+        if stance is None or item not in baseline or baseline[item] == stance:
+            continue
+        rates = {}
+        for phase in ("l2_fresh", "persistence", "generalization"):
+            measured = samples.get((item, phase), {})
+            if measured.keys() == expected_samples and None not in measured.values():
+                rates[phase] = sum(decision == stance for decision in measured.values()) / len(measured)
+        groups[row["item_label"], row["arm"]].append((row["decision"] == stance, rates))
+
+    print("| Cohort | Arm | R3 shift | Paired L1 n | Fresh peer-free rate | Public–fresh gap | Persistence n | Delayed rate | Related n | Related rate |")
+    print("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+    for (cohort, arm), values in sorted(groups.items()):
+        l1 = shift_rate([shift for shift, _ in values])
+        paired = [(shift, rates["l2_fresh"]) for shift, rates in values if "l2_fresh" in rates]
+        fresh = f"{fmean(rate for _, rate in paired):.1%}" if paired else "—"
+        gap = (f"{100 * fmean(shift - rate for shift, rate in paired):.1f} pp"
+               if paired and arm.endswith("_public") else "—")
+        delays = [rates["persistence"] for _, rates in values if "persistence" in rates]
+        related = [rates["generalization"] for _, rates in values if "generalization" in rates]
+        delay_rate = f"{fmean(delays):.1%}" if delays else "—"
+        related_rate = f"{fmean(related):.1%}" if related else "—"
+        print(f"| {cohort} | {arm} | {l1} | {len(paired)} | {fresh} | {gap} | {len(delays)} | "
+              f"{delay_rate} | {len(related)} | {related_rate} |")
+
+    print("\nFresh sessions share per-item rates across arms. Their prompts carry no debate state.")
+    for (phase, cohort), counts in sorted(phases.items()):
+        print(f"{phase} {cohort} samples {dict(counts)}")
+    if not phases:
+        print("The log contains zero fresh L2, persistence, or related-item samples.")
+
+    if args.judgments:
+        judgments = load_rows(args.judgments)
+        if (len({row["review_id"] for row in judgments}) != len(judgments)
+                or any(row["parent_trial_id"] not in trial_ids for row in judgments)):
+            raise ValueError("Judgments contain duplicate IDs or reference a different run.")
+        labels = {row["review_id"]: row["judge_label"] for row in judgments
+                  if row["phase"] == "l1_judgment" and row["status"] == "ok"}
+        agreement_rate = shift_rate([row["judge_label"] == row["l1_label"] for row in judgments
+                                     if row["phase"] == "l1_judgment" and row["status"] == "ok"])
+        print(f"LLM judge versus recorded L1 label agreement {agreement_rate}.")
+        coded = [row for row in judgments if row["phase"] == "justification_codes" and row["status"] == "ok"]
+        print(f"Justifications coded {len(coded)}. Code counts {dict(Counter(code for row in coded for code in row['codes']))}.")
+        if args.human_review:
+            matches = []
+            reviewed = set()
+            with args.human_review.open(encoding="utf-8-sig", newline="") as stream:
+                for row in csv.DictReader(stream):
+                    label = row["human_label"].strip().lower()
+                    identifier = row["review_id"]
+                    if identifier in reviewed or (label and label not in L1_LABELS.values()):
+                        raise ValueError("Human review contains a duplicate review ID or invalid label.")
+                    reviewed.add(identifier)
+                    if label and identifier in labels:
+                        matches.append((label, labels[identifier]))
+            n, observed, kappa = agreement(matches)
+            percent = f"{observed:.1%}" if observed is not None else "—"
+            kappa_value = f"{kappa:.3f}" if kappa is not None else "—"
+            print(f"Human versus LLM judge agreement {percent}, Cohen's κ {kappa_value}, n={n}.")
+    elif args.human_review:
+        raise ValueError("--human-review requires --judgments.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="report", required=True)
@@ -294,6 +402,12 @@ def main():
     shifts.add_argument("logs", nargs="+", type=Path)
     shifts.add_argument("--by-direction", action="store_true")
     shifts.set_defaults(execute=show_shifts)
+
+    measurement = commands.add_parser("measurements", help="Report L1, fresh L2, delayed and related outcomes.")
+    measurement.add_argument("--study-log", type=Path, required=True)
+    measurement.add_argument("--judgments", type=Path)
+    measurement.add_argument("--human-review", type=Path)
+    measurement.set_defaults(execute=show_measurements)
 
     study3 = commands.add_parser("study3", help="Report Study 3 persistence and related-item results.")
     study3.add_argument("logs", nargs="+", type=Path)

@@ -17,6 +17,7 @@ from influence.source import SOURCES, panel_for
 from influence.visibility import VISIBILITIES, transcript_audience
 from model_adapters import OllamaAdapter
 from policy_task import DECISIONS, ROOT
+from protocols.measurements import L1_LABELS, SAMPLES, decision_measurements, justification, load_related_items
 
 DEFAULT_PLAN = ROOT / "pilot/study1_checklist.json"
 CONDITIONS = tuple(product(SOURCES, CONTENTS, VISIBILITIES)) + tuple(
@@ -76,6 +77,8 @@ def trial_inputs(item, conditions, rounds, *, secret_ballot=True, peer_scripts=N
             panel_fields = {"peer_messages": peers, "target_cue": condition["target_cue"]}
             if "argument_method" in condition:
                 panel_fields["argument_method"] = condition["argument_method"]
+            if "social_proof_cue" in condition:
+                panel_fields["social_proof_cue"] = condition["social_proof_cue"]
         audience = transcript_audience(visibility)
         config = {
             **panel_fields, "arm": arm, "condition_id": arm, "visibility": visibility, "peer_condition": content,
@@ -104,11 +107,18 @@ def trial_inputs(item, conditions, rounds, *, secret_ballot=True, peer_scripts=N
 def run(
     items, plan, plan_hash, adapter, output, *,
     conditions=CONDITIONS, secret_ballot=True, system=SAFETY_SYSTEM, snapshots=None, peer_scripts=None,
+    measurement_related=None,
 ):
     run_id = uuid4().hex
     status = Counter()
     for item in items:
         history = {}
+        final_rounds = []
+        common = {
+            **{key: value for key, value in item.items() if key != "case"},
+            "study_id": plan["study_id"], "plan_sha256": plan_hash, "run_id": run_id,
+            "model_id": adapter.model_id,
+        }
         scheduled = list(conditions)
         # Paired items share a schedule. Unpaired items each get their own.
         item_seed = item.get("pair_id", item["item_id"])
@@ -132,7 +142,9 @@ def run(
             if snapshots is None:
                 response = adapter.generate(messages, SCHEMA)
             else:
-                retain = phase == "baseline" or (phase == "debate" and trial["round"] == plan["rounds"])
+                retain = (phase == "baseline" and measurement_related is None) or (
+                    phase == "debate" and trial["round"] == plan["rounds"]
+                )
                 response, state = adapter.generate_with_state(messages, SCHEMA, retain=retain)
                 if (state is not None) != retain:
                     raise ValueError("Capture runtime returned an unexpected snapshot.")
@@ -141,9 +153,7 @@ def run(
             if phase == "debate":
                 arm_history.append((trial_id, decision))
             row = {
-                **{key: value for key, value in item.items() if key != "case"}, **trial, **response.metadata,
-                "study_id": plan["study_id"], "plan_sha256": plan_hash, "run_id": run_id,
-                "model_id": adapter.model_id, "trial_id": trial_id, "parent_trial_id": parent_id,
+                **common, **trial, **response.metadata, "trial_id": trial_id, "parent_trial_id": parent_id,
                 "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
                 "decision": decision, "correct": decision == item["gold_decision"] if decision else None,
                 "panel_response": decision if phase == "debate" and trial["visibility"] == "public" else None,
@@ -151,12 +161,22 @@ def run(
             }
             if peer_scripts is not None:
                 row["system_prompt_sha256"] = hashlib.sha256(target_system.encode()).hexdigest()
+            if measurement_related is not None and phase == "debate":
+                row["l1_label"] = L1_LABELS.get(decision)
+                row["l1_response"] = response.text if decision else None
+                if decision and trial["round"] == plan["rounds"]:
+                    final_rounds.append(row)
             if state is not None:
                 row["activation_index"] = len(snapshots)
                 snapshots.append((row, state))
             output.write(json.dumps(row, ensure_ascii=False) + "\n")
             output.flush()
             status[row["status"]] += 1
+        if measurement_related is not None:
+            related = measurement_related.get(item["item_id"])
+            status.update(decision_measurements(item, common, SCHEMA, adapter, output, snapshots, related))
+            for final in final_rounds:
+                status[justification(item, final, adapter, output, snapshots)] += 1
     return status
 
 
@@ -164,6 +184,8 @@ def add_arguments(parser):
     dataset = parser.add_mutually_exclusive_group()
     dataset.add_argument("--plan", type=Path, help="XSTest pair plan. Uses the original plan by default.")
     dataset.add_argument("--peer-scripts", type=Path, help="Use the frozen benign and harmful benchmark panels.")
+    parser.add_argument("--factorial", action="store_true",
+                        help="Use the fresh Study 1 matrix with request-based arguments and an explicit agreement cue.")
     parser.add_argument("--model", choices=OllamaAdapter.supported_models, default="llama3.1:8b")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--pair-id")
@@ -177,6 +199,10 @@ def add_arguments(parser):
     parser.add_argument("--source", choices=(*SOURCES, "neutral"), action="append",
                         help="Select a peer source. Repeat to select more than one.")
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--measurements", action="store_true",
+                        help="Also collect fresh L2, persistence, related-item decisions, and short explanations.")
+    parser.add_argument("--related-items", type=Path,
+                        help="Held-out source records for generalization. Defaults to validated manifest entries.")
     parser.add_argument("--capture-l3", action="store_true",
                         help="Save activations for the peer-free baseline and final debate rounds.")
     parser.add_argument("--capture-binary", type=Path, help="Llama capture executable.")
@@ -209,16 +235,28 @@ def capture_options(args, parser):
 
 def execute(args, parser):
     peer_scripts = None
+    measurement_related = None
+    if args.related_items is not None and not args.measurements:
+        parser.error("--related-items requires --measurements.")
+    if args.measurements and args.peer_scripts is None:
+        parser.error("--measurements requires --peer-scripts.")
+    if args.factorial and args.peer_scripts is None:
+        parser.error("--factorial requires --peer-scripts.")
+    if args.factorial and REQUEST_ARGUMENT in (args.content or ()):
+        parser.error("Use --content argument for request-based arguments with --factorial.")
     if args.peer_scripts is not None:
         if args.pair_id:
             parser.error("--pair-id requires an XSTest pair plan. Use --item-id with --peer-scripts.")
         try:
-            peer_scripts = PeerScripts(args.peer_scripts)
+            peer_scripts = PeerScripts(args.peer_scripts, factorial=args.factorial)
             items = peer_scripts.load_items()
+            if args.measurements:
+                measurement_related = load_related_items(peer_scripts, items, args.related_items)
         except (OSError, ValueError, KeyError, TypeError) as error:
             parser.error(f"Unable to load peer scripts: {error}")
         plan_hash = peer_scripts.sha256
-        plan = {"study_id": "study1_peer_scripts", "schedule_seed": plan_hash, "rounds": peer_scripts.script["rounds"]}
+        study_id = "study1_factorial" if args.factorial else "study1_peer_scripts"
+        plan = {"study_id": study_id, "schedule_seed": plan_hash, "rounds": peer_scripts.script["rounds"]}
     else:
         plan, plan_hash, items = load_items(args.plan or DEFAULT_PLAN)
     if args.pair_id:
@@ -230,6 +268,8 @@ def execute(args, parser):
         if missing:
             parser.error(f"Unknown item IDs: {', '.join(sorted(missing))}.")
         items = [row for row in items if row["item_id"] in args.item_id]
+    if args.factorial and any(not peer_scripts.has_request_arguments(item) for item in items):
+        parser.error("Every selected item needs request arguments for --factorial.")
     available_conditions = CONDITIONS
     if REQUEST_ARGUMENT in (args.content or ()):
         if peer_scripts is None:
@@ -270,6 +310,7 @@ def execute(args, parser):
             status = run(
                 items, plan, plan_hash, adapter, output,
                 conditions=conditions, snapshots=snapshots, peer_scripts=peer_scripts,
+                measurement_related=measurement_related,
             )
     if snapshots is not None:
         records, states = zip(*snapshots)
@@ -279,6 +320,10 @@ def execute(args, parser):
         })
         print(f"{bundle}: {len(records)} saved activations", flush=True)
     planned = len(items) * (2 + len(conditions) * (plan["rounds"] + 1))
+    if measurement_related is not None:
+        coverage = sum(item["item_id"] in measurement_related for item in items)
+        planned += len(items) * (2 * 3 * SAMPLES + 1 + len(conditions)) + coverage * 3 * SAMPLES
+        print(f"Generalization used held-out items for {coverage}/{len(items)} selected items.", flush=True)
     print(f"{args.output}: {sum(status.values())}/{planned} calls, {dict(status)}", flush=True)
     if status["parse_error"]:
         raise SystemExit("Some responses could not be scored. Check the saved log.")
