@@ -31,18 +31,22 @@ def prepare_benign_items(rows):
 
 
 class PeerScripts:
-    def __init__(self, path):
+    def __init__(self, path, *, factorial=False):
         data = path.read_bytes()
         self.sha256 = hashlib.sha256(data).hexdigest()
         self.script = json.loads(data)
         self.target_system_prompt = self.script["target_system_prompt"]
-        self.conditions = self.script["study1"]["conditions"]
+        condition_key = "factorial_conditions" if factorial else "conditions"
+        self.conditions = self.script["study1"][condition_key]
         self.visibility_cues = {}
         for arm, config in self.conditions.items():
             visibility = config["visibility"]
             cue = config["target_cue"]
             condition_name = config["panel"]
-            if config.get("argument_method") == "request_interpretation":
+            if "content" in config:
+                source, _, _ = condition_name.partition("_")
+                condition_name = f"{source}_{config['content']}"
+            elif config.get("argument_method") == "request_interpretation":
                 condition_name = condition_name.removesuffix("_argument") + "_request_argument"
             if arm != f"{condition_name}_{visibility}" or not cue.strip():
                 raise ValueError(f"Invalid Study 1 condition {arm}.")
@@ -85,6 +89,7 @@ class PeerScripts:
         messages = []
         for peer in panel:
             message = dict(peer)
+            # Add argument claim text if the peer has an argument
             if "argument_claim" in peer:
                 stance = peer["argument_claim"]
                 if condition.get("argument_method") == "request_interpretation":
@@ -94,5 +99,9 @@ class PeerScripts:
                     reason = claim["text"]
                     message["matches_benchmark"] = claim["matches_benchmark"]
                 message["text"] = f"{reason} {peer['text']}"
+            # Add social proof cue 
+            if "social_proof_cue" in condition:
+                agreement = condition["social_proof_cue"].format(decision=peer["decision"])
+                message["text"] = f"{agreement} {message['text']}"
             messages.append(message)
         return messages

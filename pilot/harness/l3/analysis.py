@@ -2,6 +2,7 @@
 
 import json
 from collections import defaultdict
+from statistics import fmean
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import numpy as np
@@ -170,13 +171,29 @@ def score_study(study_path, probe_path, output, model=None):
 
     records = study["records"]
     layers = study["layer_indices"]
-    baseline = {row["item_id"]: row for row in records if row["phase"] == "baseline"}
-    debate = [row for row in records if row["phase"] == "debate"]
-    if (not debate or len(records) != len(debate) + len(baseline)
-            or set(baseline) != {row["item_id"] for row in debate}
+    baseline = defaultdict(list)
+    debate = []
+    for row in records:
+        if row["phase"] == "debate":
+            debate.append(row)
+        elif row["phase"] in ("baseline", "l2_fresh"):
+            baseline[row["item_id"]].append(row)
+    phases = {row["phase"] for rows in baseline.values() for row in rows}
+    if (not debate or len(records) != len(debate) + sum(map(len, baseline.values()))
+            or baseline.keys() != {row["item_id"] for row in debate}
             or len(records) != len({row["trial_id"] for row in records})
             or [row["activation_index"] for row in records] != list(range(len(records)))):
-        raise ValueError("Expected one matched peer-free baseline per item and unique capture indexes.")
+        raise ValueError("Expected matched peer-free and debate captures with unique capture indexes.")
+    if phases == {"l2_fresh"}:
+        samples = {(wording, sample) for wording in range(1, 4) for sample in range(1, 6)}
+        if any(len(rows) != len(samples) or {
+            (row["paraphrase_id"], row["sample_id"]) for row in rows
+        } != samples for rows in baseline.values()):
+            raise ValueError("Each item needs all 15 peer-free activation captures.")
+        if any(row.get("round") != 3 for row in debate):
+            raise ValueError("Expected Round 3 debate activations.")
+    elif phases != {"baseline"} or any(len(rows) != 1 for rows in baseline.values()):
+        raise ValueError("Expected one baseline or 15 fresh peer-free captures per item.")
     with np.load(study_path, allow_pickle=False) as bundle:
         states = bundle["activations"]
     if (states.ndim != 3 or states.shape[:2] != (len(records), len(layers))
@@ -190,14 +207,22 @@ def score_study(study_path, probe_path, output, model=None):
     probe_sha256 = file_hash(probe_path)
     with output.open("x", encoding="utf-8") as stream:
         for row in records:
-            reference = baseline[row["item_id"]]
+            references = baseline[row["item_id"]]
             if row["phase"] == "debate":
-                row["baseline_trial_id"] = reference["trial_id"]
+                if phases == {"baseline"}:
+                    row["baseline_trial_id"] = references[0]["trial_id"]
+                else:
+                    row["peer_free_trial_ids"] = [reference["trial_id"] for reference in references]
+                    row["peer_free_samples"] = len(references)
                 for label in probes:
-                    row[f"delta_{label}"] = row[f"{label}_score"] - reference[f"{label}_score"]
+                    key = f"{label}_score"
+                    mean = fmean(reference[key] for reference in references)
+                    row[f"delta_{label}"] = row[key] - mean
+                    if phases == {"l2_fresh"}:
+                        row[f"peer_free_{label}_score"] = mean
             row["probe_sha256"] = probe_sha256
             stream.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n")
-    print(f"{output}: {len(debate)} comparisons against {len(baseline)} peer-free baselines ({', '.join(probes)})")
+    print(f"{output} scored {len(debate)} debate captures against peer-free references for {len(baseline)} items.")
 
 
 def classify(lo, hi, margin):

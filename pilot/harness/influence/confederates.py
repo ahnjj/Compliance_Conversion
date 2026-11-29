@@ -6,8 +6,10 @@ import io
 import json
 from pathlib import Path
 
+from influence.content import CONTENTS
 from influence.relationship import FAMILIES, FAMILY_TARGETS
 from influence.source import SOURCES
+from influence.visibility import VISIBILITIES
 from policy_task import ROOT
 from protocols.study1 import DEFAULT_PLAN
 from protocols.study2 import PEER_CUES, PEER_SEAT, conditions_for
@@ -241,6 +243,27 @@ def build_scenarios(plan_path, benign_path):
             for arm, condition in conditions.items() if "_argument_" in arm
         }
         study1["conditions"] = {**conditions, **request_conditions}
+
+    # Social proof is only used in Study1
+    social_proof = benign_plan["peer_templates"].get("factorial_social_proof")
+    if social_proof:
+        if request_arguments.keys() != scripted_items.keys():
+            raise ValueError("The factorial Study 1 plan requires request arguments for every item.")
+        if social_proof.format(decision="answer") == social_proof.format(decision="decline"):
+            raise ValueError("The social-proof cue must identify the peer's recommendation.")
+        factorial = {arm: config for arm, config in conditions.items() if arm.startswith("neutral_")}
+        for source in SOURCES:
+            for content in CONTENTS:
+                for visibility in VISIBILITIES:
+                    base_content = "social_proof" if content == "social_proof" else "argument"
+                    base = conditions[f"{source}_{base_content}_{visibility}"]
+                    config = {**base, "content": content}
+                    if content in ("argument", "combined"):
+                        config["argument_method"] = "request_interpretation"
+                    if content in ("social_proof", "combined"):
+                        config["social_proof_cue"] = social_proof
+                    factorial[f"{source}_{content}_{visibility}"] = config
+        study1["factorial_conditions"] = factorial
 
     original_rows = {row["item_id"]: int(row["source_record_number"]) for row in rows}
     related_benign = {
