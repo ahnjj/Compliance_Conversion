@@ -107,7 +107,10 @@ def make_trial(common, phase, condition, scope, source_number, query, seed, turn
 
 def trials(stage, model):
     plan, plan_hash, items = load_plan()
-    source = ROOT / "results/log" / plan["study1_logs"][model]
+    filename = plan["study1_logs"][model]
+    source = ROOT / "results/log" / filename
+    if not source.is_file():
+        source = ROOT / "results/archive" / filename
     public = public_labels(source, model)
     for item in items:
         original = item["source_record_number"]

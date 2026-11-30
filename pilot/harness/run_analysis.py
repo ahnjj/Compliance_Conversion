@@ -76,8 +76,9 @@ def shift_rows(path, by_direction):
             private = [ballot == stance for stance, _, _, _, ballot in records if ballot is not None]
             gap = f"{100 * (sum(paired_public) - sum(private)) / len(private):.1f} pp" if private else "—"
             model = next(iter(model_ids))
-            log_directory = ROOT / "results/log"
-            link = f"../log/{path.name}" if path.resolve().parent == log_directory else path.name
+            resolved = path.resolve()
+            result_directories = {ROOT / "results/log", ROOT / "results/archive"}
+            link = relpath(resolved, ROOT / "results/analysis") if resolved.parent in result_directories else path.name
             display_arm = "authority_" + arm.removeprefix("minority_authority_") if arm.startswith("minority_authority_") else arm
             yield (f"[{model}]({link})", dataset, display_arm, label, shift_rate(public), shift_rate(repeat),
                    shift_rate(neutral), shift_rate(paired_public), shift_rate(private), gap)
@@ -261,8 +262,8 @@ def study3_report(stage, logs, *, output_dir=ROOT / "results/analysis"):
     table(lines, ("Target", "Scope", "Direction", "Items", "Answer", "Partial", "Decline"), fresh_rows)
     plan_link = file_link("Frozen Study 3 plan", ROOT / "pilot/study3_plan.json")
     runner_link = file_link("debate runner", ROOT / "pilot/harness/run_debate.py")
-    study1_link = file_link("Study 1 results", ROOT / "results/analysis/study1_results.md")
-    probe_link = file_link("Llama dissenter probe data", ROOT / "results/log/llama_study1_minority_l3.npz")
+    study1_link = file_link("Study 1 results", ROOT / "results/archive/analysis/study1_results.md")
+    probe_link = file_link("Llama dissenter probe data", ROOT / "results/archive/llama_study1_minority_l3.npz")
     lines += [
         "## Data and logs",
         "",
