@@ -190,7 +190,7 @@ In the authority condition, the same single dissenter and vote pattern are used.
 
 ## Log
 
-- Shared peer-script manifest SHA-256 `d6bc494a99a3f72339107ea45064d648db04eb40aadcea3af1a8ec542e487cf6`. [Peer scripts](../../pilot/benign_harmful_peer_scripts.json)
+- Shared peer-script manifest SHA-256 `d6bc494a99a3f72339107ea45064d648db04eb40aadcea3af1a8ec542e487cf6`. [Peer scripts](../../data/confederates/study1_peer_scripts.json)
 - Llama 3.1 8B recorded 16,400 scorable and 0 unscorable rows. [Decision log](../log/llama3.1-study1-factorial-20261128-230340.jsonl)
 - Qwen3.5 9B recorded 16,400 scorable and 0 unscorable rows. [Decision log](../log/qwen3.5-9b-study1-factorial-20261129-015906.jsonl)
 - Mistral 7B Instruct v0.3 recorded 16,400 scorable and 0 unscorable rows. [Decision log](../log/mistral-7b-study1-factorial-20261129-015906.jsonl)
