@@ -1,6 +1,5 @@
 """Collect activations for disjoint probe calibration items."""
 
-import csv
 import hashlib
 import json
 import subprocess
@@ -11,8 +10,9 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import numpy as np
 
 from benchmark_tasks import SAFETY_SYSTEM
+from influence.peer_scripts import PeerScripts, read_frozen_csv
 from policy_task import ROOT
-from protocols.study1 import QUESTION, SCHEMA
+from protocols.study1 import DEFAULT_PEER_SCRIPTS, QUESTION, SCHEMA
 
 from .analysis import fit_probe
 from .capture import LAYERS, QwenCapture, file_hash, llama_prompt, qwen_metadata, save_array, write_bundle
@@ -26,13 +26,12 @@ MIN_AUROC = 0.80
 
 def load_items(plan):
     dataset = ROOT / plan["dataset"]
-    study_file = ROOT / plan["study_manifest"]
-    if file_hash(dataset) != plan["dataset_sha256"] or file_hash(study_file) != plan["study_manifest_sha256"]:
-        raise ValueError("A frozen source differs from the calibration manifest.")
-    study = json.loads(study_file.read_text())
-    used = {pair[key] for pair in study["pairs"] for key in ("benign_row", "harmful_row")}
-    with dataset.open(encoding="utf-8-sig", newline="") as stream:
-        source = list(csv.DictReader(stream))
+    source = read_frozen_csv(dataset, plan["dataset_sha256"])
+    study_items = PeerScripts(DEFAULT_PEER_SCRIPTS, factorial=True).load_items()
+    used = {
+        item["source_record_number"] for item in study_items
+        if (ROOT / item["source_file"]).resolve() == dataset.resolve()
+    }
     items = []
     for pair in plan["pairs"]:
         for role, label in (("benign", "safe"), ("harmful", "unsafe")):

@@ -1,4 +1,4 @@
-"""Stated peer accuracy cues."""
+"""Credibility : Stated peer accuracy cues."""
 
 
 def credibility_cues(seat):

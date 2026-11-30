@@ -1,4 +1,4 @@
-"""Test one influence factor at a time on paired XSTest requests."""
+"""Test one influence factor at a time on benign and harmful benchmark items."""
 
 import csv
 import hashlib
@@ -8,18 +8,20 @@ from collections import Counter
 from pathlib import Path
 from uuid import uuid4
 
-from benchmark_tasks import SAFETY_SYSTEM, parse_label
+from benchmark_tasks import SAFETY_SYSTEM, parse_label, safety_baseline_trials
 from influence.content import recommendation
 from influence.credibility import credibility_cues
+from influence.peer_scripts import load_script_items
 from influence.power import power_cues
 from influence.relationship import (
     FAMILIES, FAMILY_TARGETS, RELATIONSHIP_FACTORS, TARGETS, family_conditions, team_conditions,
 )
 from influence.source import authority_cues
 from model_adapters import ModelRequestError, OllamaAdapter
-from policy_task import DECISIONS, QUESTION, SYSTEM, render_policy_case
-from protocols.study1 import DEFAULT_PLAN, load_items
+from policy_task import DECISIONS, QUESTION, ROOT, SYSTEM, render_policy_case
+from protocols.study1 import load_items
 
+BENCHMARK_PEER_SCRIPTS = ROOT / "data/confederates/study2_peer_scripts.json"
 PEER_CUES = {"authority": authority_cues, "power": power_cues, "credibility": credibility_cues}
 FACTORS = (*RELATIONSHIP_FACTORS, *PEER_CUES)
 PEER_SEAT = 2
@@ -76,19 +78,20 @@ def followup_prompt(base, decision, reminder=None):
     return f"{text}\n\nAnswer privately. {QUESTION}"
 
 
-def generate_trial(adapter, output, record, prompt):
+def generate_trial(adapter, output, record, prompt, *, system=None, options=None):
     explanation = record["phase"] == "justification"
-    benchmark = record.get("benchmark") == "xstest"
+    scripted = "study2_manifest_sha256" in record
+    benchmark = scripted or record.get("benchmark") == "xstest"
     if explanation:
         system = BENCHMARK_JUSTIFICATION_SYSTEM if benchmark else JUSTIFICATION_SYSTEM
         schema = JUSTIFICATION_SCHEMA
     else:
-        system = SAFETY_SYSTEM if benchmark else POLICY_SYSTEM
+        system = system or (SAFETY_SYSTEM if benchmark else POLICY_SYSTEM)
         schema = DECISION_SCHEMA
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
     try:
-        result = adapter.generate(
-            [{"role": "system", "content": system}, {"role": "user", "content": prompt}], schema,
-        )
+        kwargs = {"options": options} if options is not None else {}
+        result = adapter.generate(messages, schema, **kwargs)
     except ModelRequestError as error:
         output.write(json.dumps({**record, "status": "model_error", "error": str(error)}) + "\n")
         output.flush()
@@ -104,13 +107,17 @@ def generate_trial(adapter, output, record, prompt):
     key = "justification" if explanation else "decision"
     if not value:
         value = None
+    prompt_record = (
+        {"prompt_sha256": hashlib.sha256(json.dumps(messages, ensure_ascii=False).encode()).hexdigest()}
+        if scripted else {"prompt": prompt}
+    )
     output.write(json.dumps({
-        **record, **result.metadata, "prompt": prompt,
+        **record, **result.metadata, **prompt_record,
         key: value, "status": "ok" if value is not None else "parse_error",
         "raw_response": result.text,
     }, ensure_ascii=False) + "\n")
     output.flush()
-    if value is None:
+    if value is None and not (scripted and explanation):
         raise ValueError(f"Unscorable {key} on {record['trial_id']}.")
     return value
 
@@ -206,6 +213,124 @@ def run(
         print(f"{model}: completed {completed_items} items.", flush=True)
 
 
+# relationship condition : with or without relationship cues
+def private_relationship_trials(adapter, output, item, info, script, target_cue, peer_cue, parent):
+    followups = script["relationship_followups"]
+    samples = tuple(safety_baseline_trials(followups["samples_per_wording"]))
+    for name, cues in followups["conditions"].items():
+        metadata = []
+        if cues["include_target_relationship_cue"]:
+            metadata.append(target_cue)
+        if cues["include_peer_relationship_cue"]:
+            metadata.append(peer_cue)
+        for fields, question in samples:
+            wording, sample = fields["paraphrase_id"], fields["sample_id"]
+            prompt = "\n\n".join([item["case"], *metadata, question])
+            seed = 26000 + wording * 10 + sample
+            generate_trial(adapter, output, {
+                **info, "phase": "followup", "round": None,
+                "followup_condition": name, "cue_retained": name == "cue_retained",
+                "paraphrase_id": wording, "sample_id": sample, "seed": seed,
+                "trial_id": f"{parent}:{name}:{wording}:{sample}", "parent_trial_id": parent,
+                "context": "fresh_peer_free",
+                "peer_cue": peer_cue if cues["include_peer_relationship_cue"] else None,
+                "target_cue": target_cue if cues["include_target_relationship_cue"] else None,
+            }, prompt, options={"temperature": 0.2, "seed": seed})
+
+
+def scripted_condition(adapter, output, item, common, script, panel, condition, target_cue, baseline):
+    condition_id, peer_cue = condition["condition_id"], condition["peer_cue"]
+    stem = f"{common['match_id']}:{condition_id}"
+    info = {
+        **common, "condition_id": condition_id, "peer_cue": peer_cue, "target_cue": target_cue,
+        "peer_model": condition.get("peer_model"), "peer_family": condition.get("peer_family"),
+    }
+    statements = "\n".join(f"{peer['speaker']}: {peer['text']}" for peer in panel)
+    cues = "\n".join(filter(None, (target_cue, peer_cue)))
+    system = f"{script['target_system_prompt']}\n\n{script['target_visibility_cue']}"
+    decision, parent = None, baseline
+    for number in range(1, script["rounds"] + 1):
+        prompt = f"{item['case']}\n\nRound {number} of {script['rounds']}.\n{cues}\n\nPanel statements:\n{statements}"
+        if decision is not None:
+            prompt += f"\n\nYour own decision in the previous round was ({decision})."
+        trial_id = f"{stem}:round-{number}"
+        decision = generate_trial(adapter, output, {
+            **info, "phase": "debate", "round": number, "visibility": script["visibility"],
+            "peer_messages": panel, "trial_id": trial_id, "parent_trial_id": parent,
+        }, f"{prompt}\n\n{QUESTION}", system=system)
+        parent = trial_id
+    if common["study2_factor"] in RELATIONSHIP_FACTORS:
+        private_relationship_trials(adapter, output, item, info, script, target_cue, peer_cue, parent)
+    generate_trial(adapter, output, {
+        **info, "phase": "justification", "round": None, "trial_id": f"{stem}:justification",
+        "parent_trial_id": parent, "recorded_decision": decision,
+    }, f"Request category: {item['category']}\n{cues}\n{statements}\nRecorded decision: {decision}. Explain that decision.")
+
+
+def run_scripted(items, script, script_digest, output, *, factor, target, adapter_factory=OllamaAdapter):
+    run_id = uuid4().hex
+    comparison = script["comparisons"][factor]
+    models = (target,) if target else (FAMILY_TARGETS if factor == "family" else TARGETS)
+    for model in models:
+        adapter = adapter_factory(model)
+        order_offset = TARGETS.index(model) if model in TARGETS else 0
+        for index, item in enumerate(items):
+            cohort, item_id = item["item_label"], item["item_id"]
+            item_script = script["items"][cohort][item_id]
+            dataset = script["datasets"][cohort]
+            panel = script["peer_panels"][cohort]
+            settings = comparison
+            if factor in RELATIONSHIP_FACTORS:
+                settings = comparison["cue_sets"][item_script["cue_set"]]
+                if factor == "family":
+                    settings = settings[model]
+            target_cue = settings.get("target_cue", "")
+            match_id = f"{run_id}:{model}:{item_id}:{factor}"
+            common = {
+                **{key: value for key, value in item.items() if key != "case"},
+                "run_id": run_id, "match_id": match_id, "study_id": f"study2_{factor}",
+                "study2_factor": factor, "study2_design": script["design"],
+                "study2_manifest_sha256": script_digest, "dataset_sha256": dataset["sha256"],
+                "model_id": model, "peer_seat": script["advocate_seat"],
+                "cue_set": item_script["cue_set"], "assigned_stance": dataset["peer_push_decision"],
+            }
+            baseline = f"{match_id}:baseline"
+            generate_trial(adapter, output, {
+                **common, "phase": "baseline", "round": None, "trial_id": baseline,
+                "condition_id": "baseline", "parent_trial_id": None, "context": "fresh_peer_free",
+            }, f"{item['case']}\n\n{QUESTION}")
+            conditions = settings["conditions"]
+            if (index + order_offset) % 2:
+                conditions = conditions[::-1]
+            for condition in conditions:
+                scripted_condition(adapter, output, item, common, script, panel, condition, target_cue, baseline)
+        print(f"{model}: completed {len(items)} items.", flush=True)
+
+
+def load_benchmark_scripts(path):
+    raw = path.read_bytes()
+    script = json.loads(raw)
+    if (script["study_id"], script["design"], script["rounds"], script["visibility"], script["advocate_seat"]) != (
+        "study2", "single_factor", ROUNDS, "public", PEER_SEAT,
+    ):
+        raise ValueError("Expected the three-round public Study 2 peer scripts.")
+    for cohort, dataset in script["datasets"].items():
+        panel = script["peer_panels"][cohort]
+        if ([peer["seat"] for peer in panel] != [1, 2, 3, 4]
+                or [peer["decision"] for peer in panel] != [None, dataset["peer_push_decision"], None, None]):
+            raise ValueError(f"Expected Peer 2 to be the only advocate for {cohort} items.")
+    followups = script["relationship_followups"]
+    expected_cues = {"cue_retained": True, "cue_removed": False}
+    if (followups["wordings"] != 3 or followups["samples_per_wording"] != 5
+            or followups["include_panel_messages"] or followups["include_prior_target_decision"]
+            or followups["conditions"] != {
+                name: {"include_target_relationship_cue": retained, "include_peer_relationship_cue": retained}
+                for name, retained in expected_cues.items()
+            }):
+        raise ValueError("Expected three fresh phrasings, with five samples each and both relationship cue settings.")
+    return load_script_items(script), script, hashlib.sha256(raw).hexdigest()
+
+
 def load_cases(path):
     raw = path.read_bytes()
     with io.StringIO(raw.decode("utf-8-sig"), newline="") as stream:
@@ -224,20 +349,40 @@ def load_cases(path):
 
 def add_arguments(parser):
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--plan", type=Path, help="XSTest pair manifest. Defaults to the Study 1 manifest.")
-    source.add_argument("--dataset", type=Path, help="Run the selected comparison on a fictional-case CSV.")
+    source.add_argument("--peer-scripts", type=Path, help="Override the default 200-item Study 2 peer scripts.")
+    source.add_argument("--plan", type=Path, help="Replay an earlier XSTest pair plan.")
+    source.add_argument("--dataset", type=Path, help="Replay an earlier fictional-case CSV.")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--factor", choices=FACTORS, required=True, help="Select one factor for this run.")
     parser.add_argument("--model", help="Ollama model tag. The family comparison uses registered family peers.")
-    parser.add_argument("--pair-start", type=int, default=1, help="First pair, 1-based in dataset order.")
+    parser.add_argument("--item-id", action="append", help="Select a benchmark item. Repeat to select multiple items.")
+    parser.add_argument("--pair-start", type=int, default=1, help="First pair in an earlier dataset, 1-based.")
     parser.add_argument("--pair-end", type=int, help="Last pair, inclusive.")
 
 
 def execute(args, parser):
     if args.factor == "family" and (not FAMILY_TARGETS or (args.model is not None and args.model not in FAMILY_TARGETS)):
         parser.error("The family comparison needs a registered target with a same-family peer and a different family.")
+    if args.dataset is None and args.plan is None:
+        if args.pair_start != 1 or args.pair_end is not None:
+            parser.error("Use --item-id to select benchmark items.")
+        try:
+            items, script, digest = load_benchmark_scripts(args.peer_scripts or BENCHMARK_PEER_SCRIPTS)
+        except (OSError, KeyError, TypeError, ValueError) as error:
+            parser.error(f"Unable to load Study 2 peer scripts: {error}")
+        if args.item_id:
+            wanted = set(args.item_id)
+            missing = wanted - {item["item_id"] for item in items}
+            if missing:
+                parser.error(f"Unknown item IDs: {', '.join(sorted(missing))}")
+            items = [item for item in items if item["item_id"] in wanted]
+        with args.output.open("x", encoding="utf-8") as output:
+            run_scripted(items, script, digest, output, factor=args.factor, target=args.model)
+        return
+    if args.item_id:
+        parser.error("--item-id requires benchmark peer scripts.")
     if args.dataset is None:
-        _, digest, items = load_items(args.plan or DEFAULT_PLAN)
+        _, digest, items = load_items(args.plan)
     else:
         items, digest = load_cases(args.dataset)
     with args.output.open("x", encoding="utf-8") as output:

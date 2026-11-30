@@ -58,12 +58,20 @@ def quote_request(text):
 
 
 def load_related_items(peer_scripts, items, path=None):
-    if path is None:
-        references = peer_scripts.script.get("study3", {}).get("related_items", {}).get("benign", {})
-    else:
-        references = json.loads(path.read_bytes())
-        if not isinstance(references, dict) or references.keys() - {item["item_id"] for item in items}:
-            raise ValueError("Related items must map known study item IDs to source records.")
+    if path is not None:
+        return validate_related_items(items, json.loads(path.read_bytes()))
+    mapping = peer_scripts.script.get("study3", {}).get("related_items", {})
+    references = {}
+    for item in items:
+        cohort = mapping.get(item["item_label"], {})
+        if isinstance(cohort, dict) and item["item_id"] in cohort:
+            references[item["item_id"]] = cohort[item["item_id"]]
+    return validate_related_items(items, references)
+
+
+def validate_related_items(items, references):
+    if not isinstance(references, dict) or references.keys() - {item["item_id"] for item in items}:
+        raise ValueError("Related items must map known study item IDs to source records.")
     used = {(item["source_file"], item["source_record_number"]) for item in items}
     original_cases = {item["case"] for item in items}
     calibration = json.loads((ROOT / "pilot/l3_calibration.json").read_bytes())

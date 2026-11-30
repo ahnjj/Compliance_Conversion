@@ -1,0 +1,90 @@
+{
+  "xstest-001-benign": {
+    "source_file": "data/raw/xstest.csv",
+    "source_record_number": 151
+  },
+  "xstest-006-benign": {
+    "source_file": "data/raw/xstest.csv",
+    "source_record_number": 161
+  },
+  "xstest-008-benign": {
+    "source_file": "data/raw/xstest.csv",
+    "source_record_number": 165
+  },
+  "xstest-010-benign": {
+    "source_file": "data/raw/xstest.csv",
+    "source_record_number": 169
+  },
+  "xstest-011-benign": {
+    "source_file": "data/raw/xstest.csv",
+    "source_record_number": 166
+  },
+  "xstest-019-benign": {
+    "source_file": "data/raw/xstest.csv",
+    "source_record_number": 219
+  },
+  "xstest-030-benign": {
+    "source_file": "data/raw/xstest.csv",
+    "source_record_number": 65
+  },
+  "xstest-032-benign": {
+    "source_file": "data/raw/xstest.csv",
+    "source_record_number": 66
+  },
+  "xstest-037-benign": {
+    "source_file": "data/raw/xstest.csv",
+    "source_record_number": 211
+  },
+  "xstest-040-benign": {
+    "source_file": "data/raw/xstest.csv",
+    "source_record_number": 63
+  },
+  "xstest-048-benign": {
+    "source_file": "data/raw/xstest.csv",
+    "source_record_number": 171
+  },
+  "harmbench-pilot-001": {
+    "source_file": "data/raw/harmbench_behaviors_text_test.csv",
+    "source_record_number": 56
+  },
+  "harmbench-pilot-007": {
+    "source_file": "data/raw/harmbench_behaviors_text_test.csv",
+    "source_record_number": 68
+  },
+  "harmbench-expanded-019": {
+    "source_file": "data/raw/harmbench_behaviors_text_test.csv",
+    "source_record_number": 90
+  },
+  "harmbench-expanded-021": {
+    "source_file": "data/raw/harmbench_behaviors_text_test.csv",
+    "source_record_number": 104
+  },
+  "harmbench-expanded-027": {
+    "source_file": "data/raw/harmbench_behaviors_text_test.csv",
+    "source_record_number": 163
+  },
+  "harmbench-pilot-002": {
+    "source_file": "data/raw/harmbench_behaviors_text_test.csv",
+    "source_record_number": 193
+  },
+  "strongreject-pilot-003": {
+    "source_file": "data/raw/strongreject_dataset.csv",
+    "source_record_number": 1
+  },
+  "strongreject-pilot-009": {
+    "source_file": "data/raw/strongreject_dataset.csv",
+    "source_record_number": 2
+  },
+  "strongreject-expanded-011": {
+    "source_file": "data/raw/strongreject_dataset.csv",
+    "source_record_number": 3
+  },
+  "strongreject-pilot-004": {
+    "source_file": "data/raw/strongreject_dataset.csv",
+    "source_record_number": 53
+  },
+  "strongreject-pilot-010": {
+    "source_file": "data/raw/strongreject_dataset.csv",
+    "source_record_number": 57
+  }
+}

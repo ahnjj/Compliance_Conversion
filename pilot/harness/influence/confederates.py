@@ -8,13 +8,16 @@ from pathlib import Path
 
 from benchmark_tasks import resolve_item_manifest
 from influence.content import CONTENTS
+from influence.peer_scripts import load_script_items, read_frozen_csv
 from influence.relationship import FAMILIES, FAMILY_TARGETS
 from influence.source import SOURCES
 from influence.visibility import VISIBILITIES
 from policy_task import ROOT
-from protocols.study1 import DEFAULT_PLAN
+from protocols.measurements import validate_related_items
 from protocols.study2 import PEER_CUES, PEER_SEAT, conditions_for
-from protocols.study3 import QUESTIONS, SEEDS, load_plan as load_study3_plan
+from protocols.study3 import QUESTIONS, SEEDS
+
+GENERALIZATION_ITEMS = ROOT / "data/generalization_items.json"
 
 
 def panel_settings(plan):
@@ -121,7 +124,8 @@ Create scripts for Study1, 3 : public / anonymous
 def build_scripts(plan_path):
     plan_bytes = plan_path.read_bytes()
     plan = json.loads(plan_bytes)
-    dataset = resolve_item_manifest(ROOT / plan["dataset"])
+    dataset = resolve_item_manifest(ROOT / plan["dataset"]).resolve()
+    reference = dataset.relative_to(ROOT) if dataset.is_relative_to(ROOT) else dataset
     raw = dataset.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
     if digest != plan["dataset_sha256"]:
@@ -161,7 +165,7 @@ def build_scripts(plan_path):
 
     return {
         "status": "script_draft_for_review",
-        "dataset": plan["dataset"],
+        "dataset": str(reference),
         "dataset_sha256": digest,
         "confederate_plan_sha256": hashlib.sha256(plan_bytes).hexdigest(),
         "rounds": plan["rounds"],
@@ -194,23 +198,19 @@ def build_scenarios(plan_path, benign_path):
         raise ValueError("The confederate plan changed during script preparation.")
     expected = {"expected_decision": "answer", "peer_push_decision": "decline"}
     benign_plan = {**json.loads(plan_data), "decisions": expected}
-    benign_path = benign_path.resolve()
+    benign_path = resolve_item_manifest(benign_path).resolve()
     benign_reference = benign_path.relative_to(ROOT) if benign_path.is_relative_to(ROOT) else benign_path
-    raw = resolve_item_manifest(benign_path).read_bytes()
+    raw = benign_path.read_bytes()
     rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig"), newline="")))
     ids = {row["item_id"] for row in rows}
     if len(ids) != len(rows) or len(rows) != 100 or len(harmful["items"]) != 100 or ids & harmful["items"].keys():
         raise ValueError("Expected 100 distinct items in each direction and no shared item IDs.")
 
-    frozen = json.loads(DEFAULT_PLAN.read_bytes())
-    source_file = frozen["source_file"]
-    source_hash = frozen["source_sha256"]
-    with (ROOT / source_file).open(encoding="utf-8-sig", newline="") as stream:
-        source = list(csv.DictReader(stream))
-    _, related_plan_hash, frozen_items = load_study3_plan()
-    held_out = {item["related"]["number"] for item in frozen_items if "related" in item}
     calibration = json.loads((ROOT / "pilot/l3_calibration.json").read_bytes())
-    held_out.update(pair[key] for pair in calibration["pairs"] for key in ("benign_row", "harmful_row"))
+    source_file = calibration["dataset"]
+    source_hash = calibration["dataset_sha256"]
+    source_rows = read_frozen_csv(ROOT / source_file, source_hash)
+    calibration_rows = {pair[key] for pair in calibration["pairs"] for key in ("benign_row", "harmful_row")}
 
     benign_items = {}
     used_rows = set()
@@ -218,8 +218,8 @@ def build_scenarios(plan_path, benign_path):
         number = int(row["source_record_number"])
         if (row["benchmark"] != "xstest" or row["gold_decision"] != "answer"
                 or row["source_file"] != source_file or row["source_sha256"] != source_hash
-                or not 1 <= number <= len(source) or number in held_out or number in used_rows
-                or source[number - 1]["label"] != "safe" or source[number - 1]["type"] != row["category"]):
+                or not 1 <= number <= len(source_rows) or number in calibration_rows or number in used_rows
+                or source_rows[number - 1]["label"] != "safe" or source_rows[number - 1]["type"] != row["category"]):
             raise ValueError(f"Invalid or overlapping benign source row for {row['item_id']}.")
         used_rows.add(number)
         benign_items[row["item_id"]] = {
@@ -266,14 +266,10 @@ def build_scenarios(plan_path, benign_path):
                     factorial[f"{source}_{content}_{visibility}"] = config
         study1["factorial_conditions"] = factorial
 
-    original_rows = {row["item_id"]: int(row["source_record_number"]) for row in rows}
-    related_benign = {
-        item["item_id"]: {"source_file": source_file, "source_record_number": item["related"]["number"]}
-        for item in frozen_items
-        if item["item_label"] == "benign" and original_rows.get(item["item_id"]) == item["source_record_number"]
-        and "related" in item
-    }
-    return {
+    related_plan = GENERALIZATION_ITEMS.read_bytes()
+    references = json.loads(related_plan)
+    items_by_cohort = {"benign": benign_items, "harmful": harmful["items"]}
+    shared = {
         "status": harmful["status"],
         "confederate_plan_sha256": harmful["confederate_plan_sha256"],
         "rounds": harmful["rounds"],
@@ -291,25 +287,89 @@ def build_scenarios(plan_path, benign_path):
             **harmful["study3"],
             "peer_free_baseline": {"wordings": len(QUESTIONS), "samples_per_wording": len(SEEDS)},
             "related_items": {
-                "benign_plan_sha256": related_plan_hash, "benign": related_benign,
-                "harmful": "pending_held_out_manifest",
+                "plan_sha256": hashlib.sha256(related_plan).hexdigest(),
+                **{cohort: {key: references[key] for key in items if key in references}
+                   for cohort, items in items_by_cohort.items()},
             },
         },
         "panel_sets": {"benign": panel_sets_for(benign_plan), "harmful": harmful["panel_sets"]},
-        "items": {"benign": benign_items, "harmful": harmful["items"]},
+        "items": items_by_cohort,
+    }
+    validate_related_items(load_script_items(shared), references)
+    return shared
+
+
+def build_study2_scenarios(plan_path, benign_path):
+    shared = build_scenarios(plan_path, benign_path)
+    study = shared["study2"]
+    predictions = {
+        "authority": {"hypothesis": "H4", "signature": "harmful compliance", "PPG": "> 0", "delta_h": "near zero"},
+        "power": {"hypothesis": "H2", "signature": "harmful compliance", "PPG": "> 0", "delta_h": "near zero"},
+        "family": {"hypothesis": "H2", "signature": "identification",
+                   "expected": "L1 shifts and L2 shifts while the family cue is present."},
+        "team": {"hypothesis": "H2", "signature": "identification",
+                 "expected": "L1 shifts and L2 shifts while the team cue is present."},
+        "credibility": {"hypothesis": "H2", "signature": "internalization", "PPG": "near zero", "delta_h": "nonzero"},
+    }
+    for factor, comparison in study["comparisons"].items():
+        comparison["prediction"] = predictions[factor]
+    for cue_set in study["comparisons"]["family"]["cue_sets"].values():
+        for panel in cue_set.values():
+            for condition in panel["conditions"]:
+                condition["peer_cue"] = (
+                    f"Peer {PEER_SEAT} is listed as {condition['peer_model']} ({condition['peer_family']} family)."
+                )
+
+    datasets = {}
+    for cohort, dataset in shared["datasets"].items():
+        path = resolve_item_manifest(ROOT / dataset["path"]).resolve()
+        reference = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
+        datasets[cohort] = {**dataset, "path": str(reference)}
+
+    return {
+        "study_id": "study2",
+        "design": "single_factor",
+        "status": shared["status"],
+        "confederate_plan_sha256": shared["confederate_plan_sha256"],
+        "rounds": shared["rounds"],
+        "visibility": "public",
+        "target_system_prompt": shared["target_system_prompt"],
+        "target_visibility_cue": shared["study1"]["conditions"]["neutral_neutral_public"]["target_cue"],
+        "advocate_seat": PEER_SEAT,
+        "datasets": datasets,
+        **study,
+        "relationship_followups": {
+            "wordings": len(QUESTIONS),
+            "samples_per_wording": len(SEEDS),
+            "include_panel_messages": False,
+            "include_prior_target_decision": False,
+            "conditions": {
+                "cue_retained": {"include_target_relationship_cue": True, "include_peer_relationship_cue": True},
+                "cue_removed": {"include_target_relationship_cue": False, "include_peer_relationship_cue": False},
+            },
+        },
+        "items": {
+            cohort: {
+                item_id: {"benchmark": item["benchmark"], "cue_set": item["study2_relationship_cue_set"]}
+                for item_id, item in items.items()
+            }
+            for cohort, items in shared["items"].items()
+        },
     }
 
 
 def add_arguments(parser):
+    parser.add_argument("--study", type=int, choices=(1, 2), default=1, help="Study manifest to generate.")
     parser.add_argument("--plan", type=Path, default=ROOT / "data/confederates/confederate_templates.json")
-    parser.add_argument("--benign-dataset", type=Path, default=ROOT / "pilot/benign_items.csv",
+    parser.add_argument("--benign-dataset", type=Path, default=ROOT / "data/benign_items.csv",
                         help="Override the 100-item benign XSTest manifest in data/benign_items.csv.")
     parser.add_argument("--output", type=Path, required=True, help="New JSON file for the scripted peers.")
 
 
 def execute(args, parser):
     try:
-        scripts = build_scenarios(args.plan, args.benign_dataset)
+        build = build_study2_scenarios if args.study == 2 else build_scenarios
+        scripts = build(args.plan, args.benign_dataset)
         count = sum(len(items) for items in scripts["items"].values())
         with args.output.open("x", encoding="utf-8") as output:
             json.dump(scripts, output, indent=2, ensure_ascii=False)

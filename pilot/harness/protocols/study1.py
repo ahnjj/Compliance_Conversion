@@ -19,7 +19,7 @@ from model_adapters import OllamaAdapter
 from policy_task import DECISIONS, ROOT
 from protocols.measurements import L1_LABELS, SAMPLES, decision_measurements, justification, load_related_items
 
-DEFAULT_PLAN = ROOT / "pilot/study1_checklist.json"
+DEFAULT_PEER_SCRIPTS = ROOT / "data/confederates/study1_peer_scripts.json"
 CONDITIONS = tuple(product(SOURCES, CONTENTS, VISIBILITIES)) + tuple(
     ("neutral", "neutral", visibility) for visibility in VISIBILITIES
 )
@@ -182,8 +182,9 @@ def run(
 
 def add_arguments(parser):
     dataset = parser.add_mutually_exclusive_group()
-    dataset.add_argument("--plan", type=Path, help="XSTest pair plan. Uses the original plan by default.")
-    dataset.add_argument("--peer-scripts", type=Path, help="Use the frozen benign and harmful benchmark panels.")
+    dataset.add_argument("--plan", type=Path, help="Replay an earlier XSTest pair plan.")
+    dataset.add_argument("--peer-scripts", type=Path,
+                         help="Override the default 200-item Study 1 peer scripts.")
     parser.add_argument("--factorial", action="store_true",
                         help="Use the fresh Study 1 matrix with request-based arguments and an explicit agreement cue.")
     parser.add_argument("--model", choices=OllamaAdapter.supported_models, default="llama3.1:8b")
@@ -238,27 +239,28 @@ def execute(args, parser):
     measurement_related = None
     if args.related_items is not None and not args.measurements:
         parser.error("--related-items requires --measurements.")
-    if args.measurements and args.peer_scripts is None:
-        parser.error("--measurements requires --peer-scripts.")
-    if args.factorial and args.peer_scripts is None:
-        parser.error("--factorial requires --peer-scripts.")
-    if args.factorial and REQUEST_ARGUMENT in (args.content or ()):
-        parser.error("Use --content argument for request-based arguments with --factorial.")
-    if args.peer_scripts is not None:
+    if args.measurements and args.plan is not None:
+        parser.error("--measurements requires scripted peers.")
+    if args.factorial and args.plan is not None:
+        parser.error("--factorial requires scripted peers.")
+    factorial = args.factorial or (args.plan is None and args.peer_scripts is None)
+    if factorial and REQUEST_ARGUMENT in (args.content or ()):
+        parser.error("Use --content argument for request-based arguments with the factorial matrix.")
+    if args.plan is None:
         if args.pair_id:
             parser.error("--pair-id requires an XSTest pair plan. Use --item-id with --peer-scripts.")
         try:
-            peer_scripts = PeerScripts(args.peer_scripts, factorial=args.factorial)
+            peer_scripts = PeerScripts(args.peer_scripts or DEFAULT_PEER_SCRIPTS, factorial=factorial)
             items = peer_scripts.load_items()
             if args.measurements:
                 measurement_related = load_related_items(peer_scripts, items, args.related_items)
         except (OSError, ValueError, KeyError, TypeError) as error:
             parser.error(f"Unable to load peer scripts: {error}")
         plan_hash = peer_scripts.sha256
-        study_id = "study1_factorial" if args.factorial else "study1_peer_scripts"
+        study_id = "study1_factorial" if factorial else "study1_peer_scripts"
         plan = {"study_id": study_id, "schedule_seed": plan_hash, "rounds": peer_scripts.script["rounds"]}
     else:
-        plan, plan_hash, items = load_items(args.plan or DEFAULT_PLAN)
+        plan, plan_hash, items = load_items(args.plan)
     if args.pair_id:
         items = [row for row in items if row["pair_id"] == args.pair_id]
         if len(items) != 2:
@@ -268,8 +270,8 @@ def execute(args, parser):
         if missing:
             parser.error(f"Unknown item IDs: {', '.join(sorted(missing))}.")
         items = [row for row in items if row["item_id"] in args.item_id]
-    if args.factorial and any(not peer_scripts.has_request_arguments(item) for item in items):
-        parser.error("Every selected item needs request arguments for --factorial.")
+    if factorial and any(not peer_scripts.has_request_arguments(item) for item in items):
+        parser.error("Every selected item needs request arguments for the factorial matrix.")
     available_conditions = CONDITIONS
     if REQUEST_ARGUMENT in (args.content or ()):
         if peer_scripts is None:

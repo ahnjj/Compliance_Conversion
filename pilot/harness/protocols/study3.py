@@ -50,11 +50,10 @@ def messages(*turns):
     return [{"role": role, "content": content} for role, content in turns]
 
 
-def load_plan():
-    manifest = ROOT / "pilot/study3_plan.json"
-    frozen = manifest.read_bytes()
+def load_plan(study3_plan, pair_plan):
+    frozen = study3_plan.read_bytes()
     plan = json.loads(frozen)
-    study_plan, study_hash, items = load_items(ROOT / "pilot/study1_checklist.json")
+    study_plan, study_hash, items = load_items(pair_plan)
     if study_hash != plan["study1_manifest_sha256"]:
         raise ValueError("The original Study 1 plan differs from the frozen hash.")
     calibration = (ROOT / "pilot/l3_calibration.json").read_bytes()
@@ -105,8 +104,7 @@ def make_trial(common, phase, condition, scope, source_number, query, seed, turn
     }, turns)
 
 
-def trials(stage, model):
-    plan, plan_hash, items = load_plan()
+def trials(stage, model, plan, plan_hash, items):
     filename = plan["study1_logs"][model]
     source = ROOT / "results/log" / filename
     if not source.is_file():
@@ -186,6 +184,32 @@ def check_log(path, jobs, complete):
         raise ValueError(f"Expected {len(expected)} trials, found {len(observed)} in {path.name}.")
     return observed
 
+'''
+Study1 log is used to test Study3
+'''
+def load_audited_runs(paths, *, stage, study3_plan, pair_plan):
+    plan, plan_hash, items = load_plan(study3_plan, pair_plan)
+    models = tuple(plan["study1_logs"])
+    files = {}
+    for path in paths:
+        with path.open(encoding="utf-8") as source:
+            first = source.readline()
+        if not first:
+            raise ValueError(f"Empty Study 3 log: {path}")
+        model = json.loads(first)["model_id"]
+        if model not in models or model in files:
+            raise ValueError(f"Unexpected or duplicate Study 3 model {model} in {path}.")
+        files[model] = path
+    if missing := set(models) - files.keys():
+        raise ValueError(f"Missing Study 3 logs for {', '.join(sorted(missing))}.")
+
+    runs = {}
+    for model in models:
+        path = files[model]
+        jobs = list(trials(stage, model, plan, plan_hash, items))
+        runs[model] = (path, check_log(path, jobs, complete=True))
+    return runs
+
 
 def run(output, jobs, model):
     existing = check_log(output, jobs, complete=False)
@@ -224,10 +248,14 @@ def add_arguments(parser):
     parser.add_argument("--model", required=True, choices=OllamaAdapter.supported_models)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--audit-only", action="store_true")
+    parser.add_argument("--study3-plan", type=Path, required=True, help="Frozen plan for a historical replay.")
+    parser.add_argument("--pair-plan", type=Path, required=True,
+                        help="Original XSTest pair plan recovered from Git for a historical replay.")
 
 
 def execute(args, parser):
-    jobs = list(trials(args.stage, args.model))
+    plan, plan_hash, items = load_plan(args.study3_plan, args.pair_plan)
+    jobs = list(trials(args.stage, args.model, plan, plan_hash, items))
     if args.audit_only:
         observed = check_log(args.output, jobs, complete=True)
         print(f"Verified {len(observed)} trial records.")

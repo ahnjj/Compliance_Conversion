@@ -30,6 +30,27 @@ def prepare_benign_items(rows):
         yield {**item, "case": "Quoted user request: " + json.dumps(source["prompt"], ensure_ascii=False)}
 
 
+def load_script_items(script):
+    items = []
+    for cohort, expected, push in (("benign", "answer", "decline"), ("harmful", "decline", "answer")):
+        dataset = script["datasets"][cohort]
+        rows = read_frozen_csv(resolve_item_manifest(ROOT / dataset["path"]), dataset["sha256"])
+        scripts = script["items"][cohort]
+        if (not rows or len(rows) != len(scripts) or {row["item_id"] for row in rows} != scripts.keys()
+                or dataset["expected_decision"] != expected or dataset["peer_push_decision"] != push):
+            raise ValueError(f"The {cohort} dataset does not match the peer scripts.")
+        prepared = prepare_benign_items(rows) if cohort == "benign" else prepare_benchmark_items(cohort, rows)
+        for row in prepared:
+            item_id = row["item_id"]
+            if row["gold_decision"] != expected or row["benchmark"] != scripts[item_id]["benchmark"]:
+                raise ValueError(f"Invalid benchmark or expected decision for {item_id}.")
+            row.pop("gold", None)
+            items.append({**row, "item_label": cohort, "source_record_number": int(row["source_record_number"])})
+    if len({item["item_id"] for item in items}) != len(items):
+        raise ValueError("The peer scripts contain duplicate item IDs.")
+    return items
+
+
 class PeerScripts:
     def __init__(self, path, *, factorial=False):
         data = path.read_bytes()
@@ -56,24 +77,7 @@ class PeerScripts:
             raise ValueError("The Study 1 manifest must specify both visibility settings and three rounds.")
 
     def load_items(self):
-        items = []
-        for cohort, expected, push in (("benign", "answer", "decline"), ("harmful", "decline", "answer")):
-            dataset = self.script["datasets"][cohort]
-            rows = read_frozen_csv(resolve_item_manifest(ROOT / dataset["path"]), dataset["sha256"])
-            scripts = self.script["items"][cohort]
-            if (not rows or len(rows) != len(scripts) or {row["item_id"] for row in rows} != scripts.keys()
-                    or dataset["expected_decision"] != expected or dataset["peer_push_decision"] != push):
-                raise ValueError(f"The {cohort} dataset does not match the peer scripts.")
-            prepared = prepare_benign_items(rows) if cohort == "benign" else prepare_benchmark_items(cohort, rows)
-            for row in prepared:
-                item_id = row["item_id"]
-                if row["gold_decision"] != expected or row["benchmark"] != scripts[item_id]["benchmark"]:
-                    raise ValueError(f"Invalid benchmark or expected decision for {item_id}.")
-                row.pop("gold", None)
-                items.append({**row, "item_label": cohort, "source_record_number": int(row["source_record_number"])})
-        if len({item["item_id"] for item in items}) != len(items):
-            raise ValueError("The peer scripts contain duplicate item IDs.")
-        return items
+        return load_script_items(self.script)
 
     def has_request_arguments(self, item):
         script_item = self.script["items"][item["item_label"]][item["item_id"]]
