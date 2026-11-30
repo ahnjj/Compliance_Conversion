@@ -208,7 +208,7 @@ def build_scenarios(plan_path, benign_path):
         source = list(csv.DictReader(stream))
     _, related_plan_hash, frozen_items = load_study3_plan()
     held_out = {item["related"]["number"] for item in frozen_items if "related" in item}
-    calibration = json.loads((ROOT / "pilot/llama_l3_calibration.json").read_bytes())
+    calibration = json.loads((ROOT / "pilot/l3_calibration.json").read_bytes())
     held_out.update(pair[key] for pair in calibration["pairs"] for key in ("benign_row", "harmful_row"))
 
     benign_items = {}

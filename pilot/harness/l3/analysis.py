@@ -374,7 +374,7 @@ def report(calibration_path, study_path):
         "## Reproducibility",
         "",
         "- [Study 1 results](../archive/analysis/study1_results.md) and [original Qwen log](../archive/qwen3.5-study1-20261121-210653.jsonl)",
-        "- [Disjoint calibration split](../../pilot/llama_l3_calibration.json) and [Qwen calibration states and fitted probe](../archive/qwen_l3_calibration.npz)",
+        "- [Disjoint calibration split](../../pilot/l3_calibration.json) and [Qwen calibration states and fitted probe](../archive/qwen_l3_calibration.npz)",
         "- [Qwen replay states, decisions, and prompt hashes](../archive/qwen_study1_l3.npz)",
         "- [Ollama 0.40.16 source](https://github.com/ollama/ollama/tree/v0.40.16) and [L3 runner](../../pilot/harness/run_l3.py)",
         "",

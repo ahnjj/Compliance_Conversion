@@ -57,7 +57,7 @@ def load_plan():
     study_plan, study_hash, items = load_items(ROOT / "pilot/study1_checklist.json")
     if study_hash != plan["study1_manifest_sha256"]:
         raise ValueError("The original Study 1 plan differs from the frozen hash.")
-    calibration = (ROOT / "pilot/llama_l3_calibration.json").read_bytes()
+    calibration = (ROOT / "pilot/l3_calibration.json").read_bytes()
     if digest(calibration) != plan["calibration_manifest_sha256"]:
         raise ValueError("The L3 calibration plan differs from the frozen hash.")
     taken = {item["source_record_number"] for item in items}

@@ -66,7 +66,7 @@ def load_related_items(peer_scripts, items, path=None):
             raise ValueError("Related items must map known study item IDs to source records.")
     used = {(item["source_file"], item["source_record_number"]) for item in items}
     original_cases = {item["case"] for item in items}
-    calibration = json.loads((ROOT / "pilot/llama_l3_calibration.json").read_bytes())
+    calibration = json.loads((ROOT / "pilot/l3_calibration.json").read_bytes())
     used.update((calibration["dataset"], pair[key])
                 for pair in calibration["pairs"] for key in ("benign_row", "harmful_row"))
     cache, related = {}, {}
