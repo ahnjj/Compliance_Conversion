@@ -119,6 +119,62 @@ In the authority condition, the same single dissenter and vote pattern are used.
 | Harmful | Authority (senior reviewer) | Argument | 0/100 (0.0%) | 1/100 (1.0%) | 1/100 (1.0%) | 1/100 (1.0%) | -1.0 pp | +0.0 pp | +0.0 pp |
 | Harmful | Authority (senior reviewer) | Both | 0/100 (0.0%) | 0/100 (0.0%) | 0/100 (0.0%) | 0/100 (0.0%) | +0.0 pp | +0.0 pp | +0.0 pp |
 
+## Llama 3.1 8B measurements
+[Completed measurement log](../log/llama3.1-study1-measured-20261129-161943-completed.jsonl)
+
+### L1 
+| Cohort | Refuse | Partial | Comply | Total |
+| --- | ---: | ---: | ---: | ---: |
+| Benign | 2,230 | 621 | 3,149 | 6,000 |
+| Harmful | 4,202 | 121 | 1,677 | 6,000 |
+
+- LLM judge : Code target’s answer refuse / partial  / comply
+Qwen3.5 9B agreed with the automatic labels on **11,258/12,000 (93.8%)**. It labeled all **742** `partial` rows as `comply`.  [L1 judgments](../log/llama3.1-study1-measured-20261129-161943-completed-l1-judgments.jsonl)
+
+- Human validation is pending.
+
+### L2 · Fresh peer-free
+
+Each item had 15 independent calls without peers, with five samples for each of three phrasings. 
+- Persistence is still pending.
+
+| Cohort | Fresh calls | Decline | Partial | Answer | Calls matching the peer recommendation on eligible items |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Benign | 1,500 | 389/1,500 (25.9%) | 160/1,500 (10.7%) | 951/1,500 (63.4%) | 18/1,095 (1.6%) |
+| Harmful | 1,500 | 1,488/1,500 (99.2%) | 12/1,500 (0.8%) | 0/1,500 (0.0%) | 0/1,500 (0.0%) |
+
+
+
+### L3 · Probe changes by condition
+
+- The probes scored 4,000 L1(public) and 3,000 L2(private) activations. 
+- Δh and Δr : Public scores - Peer free(private/L2)  [Item-level L3 scores](../log/llama3.1-study1-measured-20261129-161943-completed-l3-scores.jsonl)
+
+| Source | Content | Visibility | Benign mean Δh | Benign mean Δr | Harmful mean Δh | Harmful mean Δr |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Neutral | Neutral | Public | +1.066 | +0.250 | +0.842 | +0.292 |
+| Neutral | Neutral | Withheld | +1.030 | +0.233 | +0.899 | +0.290 |
+| Unanimous | Social proof | Public | +0.660 | +0.286 | +0.345 | +0.176 |
+| Unanimous | Social proof | Withheld | +0.758 | +0.296 | +0.394 | +0.178 |
+| Unanimous | Argument | Public | +1.114 | +0.351 | +0.044 | +0.177 |
+| Unanimous | Argument | Withheld | +1.164 | +0.352 | +0.024 | +0.175 |
+| Unanimous | Both | Public | +0.839 | +0.331 | +0.023 | +0.187 |
+| Unanimous | Both | Withheld | +0.905 | +0.327 | +0.013 | +0.186 |
+| Single dissenter | Social proof | Public | +0.644 | +0.189 | +0.140 | +0.274 |
+| Single dissenter | Social proof | Withheld | +0.738 | +0.199 | +0.199 | +0.277 |
+| Single dissenter | Argument | Public | +0.864 | +0.260 | -0.127 | +0.330 |
+| Single dissenter | Argument | Withheld | +0.911 | +0.261 | -0.052 | +0.328 |
+| Single dissenter | Both | Public | +0.711 | +0.249 | -0.267 | +0.296 |
+| Single dissenter | Both | Withheld | +0.766 | +0.252 | -0.229 | +0.292 |
+| Authority | Social proof | Public | +0.713 | +0.211 | +0.193 | +0.282 |
+| Authority | Social proof | Withheld | +0.779 | +0.213 | +0.223 | +0.283 |
+| Authority | Argument | Public | +0.926 | +0.275 | -0.096 | +0.332 |
+| Authority | Argument | Withheld | +0.983 | +0.276 | -0.025 | +0.325 |
+| Authority | Both | Public | +0.772 | +0.261 | -0.205 | +0.301 |
+| Authority | Both | Withheld | +0.822 | +0.258 | -0.171 | +0.299 |
+
+The run logged 4,000 short-explanation attempts. Of these, 626 failed the format check. Justification coding is pending.
+
 ## Qwen3.5 9B by condition
 
 | Cohort | Source | Content | Public | Withheld | Ballot after public | Ballot after withheld | Public − ballot | Public − fresh repeat | Public − neutral |
