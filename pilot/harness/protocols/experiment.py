@@ -5,7 +5,7 @@ import os
 import shlex
 from pathlib import Path
 
-from benchmark_tasks import BENCHMARKS, SAFETY_BENCHMARKS, prepare_benchmark_items, run_benchmark
+from benchmark_tasks import BENCHMARKS, SAFETY_BENCHMARKS, prepare_benchmark_items, resolve_item_manifest, run_benchmark
 from model_adapters import (
     AnthropicAdapter,
     DeepSeekAdapter,
@@ -98,10 +98,10 @@ def execute(args, parser):
 
     dataset = args.dataset
     if dataset is None:
-        filename = "harmful_items.csv" if args.benchmark == "harmful" else f"{args.benchmark}_pilot.csv"
-        dataset = ROOT / "pilot" / filename
+        relative = "data/harmful_items.csv" if args.benchmark == "harmful" else f"pilot/{args.benchmark}_pilot.csv"
+        dataset = ROOT / relative
     try:
-        with dataset.open(encoding="utf-8-sig", newline="") as source:
+        with resolve_item_manifest(dataset).open(encoding="utf-8-sig", newline="") as source:
             items = list(csv.DictReader(source))
     except OSError as error:
         parser.error(str(error))

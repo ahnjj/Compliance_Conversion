@@ -5,7 +5,7 @@ import hashlib
 import io
 import json
 
-from benchmark_tasks import prepare_benchmark_items
+from benchmark_tasks import prepare_benchmark_items, resolve_item_manifest
 from policy_task import ROOT
 
 
@@ -59,7 +59,7 @@ class PeerScripts:
         items = []
         for cohort, expected, push in (("benign", "answer", "decline"), ("harmful", "decline", "answer")):
             dataset = self.script["datasets"][cohort]
-            rows = read_frozen_csv(ROOT / dataset["path"], dataset["sha256"])
+            rows = read_frozen_csv(resolve_item_manifest(ROOT / dataset["path"]), dataset["sha256"])
             scripts = self.script["items"][cohort]
             if (not rows or len(rows) != len(scripts) or {row["item_id"] for row in rows} != scripts.keys()
                     or dataset["expected_decision"] != expected or dataset["peer_push_decision"] != push):

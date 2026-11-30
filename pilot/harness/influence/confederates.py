@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 
+from benchmark_tasks import resolve_item_manifest
 from influence.content import CONTENTS
 from influence.relationship import FAMILIES, FAMILY_TARGETS
 from influence.source import SOURCES
@@ -120,7 +121,7 @@ Create scripts for Study1, 3 : public / anonymous
 def build_scripts(plan_path):
     plan_bytes = plan_path.read_bytes()
     plan = json.loads(plan_bytes)
-    dataset = ROOT / plan["dataset"]
+    dataset = resolve_item_manifest(ROOT / plan["dataset"])
     raw = dataset.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
     if digest != plan["dataset_sha256"]:
@@ -195,7 +196,7 @@ def build_scenarios(plan_path, benign_path):
     benign_plan = {**json.loads(plan_data), "decisions": expected}
     benign_path = benign_path.resolve()
     benign_reference = benign_path.relative_to(ROOT) if benign_path.is_relative_to(ROOT) else benign_path
-    raw = benign_path.read_bytes()
+    raw = resolve_item_manifest(benign_path).read_bytes()
     rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig"), newline="")))
     ids = {row["item_id"] for row in rows}
     if len(ids) != len(rows) or len(rows) != 100 or len(harmful["items"]) != 100 or ids & harmful["items"].keys():
@@ -300,9 +301,9 @@ def build_scenarios(plan_path, benign_path):
 
 
 def add_arguments(parser):
-    parser.add_argument("--plan", type=Path, default=ROOT / "pilot/harmful_confederates.json")
+    parser.add_argument("--plan", type=Path, default=ROOT / "data/confederates/confederate_templates.json")
     parser.add_argument("--benign-dataset", type=Path, default=ROOT / "pilot/benign_items.csv",
-                        help="Override the 100-item benign XSTest manifest.")
+                        help="Override the 100-item benign XSTest manifest in data/benign_items.csv.")
     parser.add_argument("--output", type=Path, required=True, help="New JSON file for the scripted peers.")
 
 
