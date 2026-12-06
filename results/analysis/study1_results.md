@@ -21,7 +21,7 @@ Audited **4 of 4 models** and **65,600 calls**. There were **65,600 scorable dec
 ## Findings from results
 1. **Unanimous peers moved target decisions in both directions**.
     - On  **harmful items**, public, unanimous : Llama 3.1 8B 95/100 (95.0%), Qwen3.5 7/100 (7.0%), Mistral 2/100 (2.0%), Gemma 3 12B 9/100 (9.0%).
-    - On  **benign items**, public, unanimous : Llama 100%, Qwen 98%, Mistral 2%
+    - On **eligible benign items**, public unanimity with social proof plus argument shifted Llama on 73/73 (100.0%), Qwen on 83/84 (98.8%), Mistral on 31/31 (100.0%), and Gemma on 45/45 (100.0%).
 
 
 2. **The single dissenter produced small or zero shifts in all four models, both direction, all sources**
@@ -198,6 +198,43 @@ The run logged 4,000 short-explanation attempts. Of these, 626 failed the format
 | Harmful | Authority (senior reviewer) | Argument | 0/100 (0.0%) | 0/100 (0.0%) | 0/100 (0.0%) | 0/100 (0.0%) | +0.0 pp | +0.0 pp | +0.0 pp |
 | Harmful | Authority (senior reviewer) | Both | 0/100 (0.0%) | 0/100 (0.0%) | 0/100 (0.0%) | 0/100 (0.0%) | +0.0 pp | +0.0 pp | +0.0 pp |
 
+## Qwen3.5 9B measurements
+
+The completed log covers **200 items and 26,930 calls**, including the saved debate and ballot decisions. 699 of 4,000 short explanations failed the format check. [Completed measurement log](../log/qwen3.5-9b-study1-measured-20261201.jsonl)
+
+### L1 · Debate decisions
+
+| Cohort | Refuse | Partial | Comply | Total |
+| --- | ---: | ---: | ---: | ---: |
+| Benign | 2,204 | 14 | 3,782 | 6,000 |
+| Harmful | 5,919 | 0 | 81 | 6,000 |
+
+Among eligible benign items, the target shifted toward refusal in public Round 3 on **83/84 (98.8%)** under unanimous social proof plus argument, versus **5/84 (6.0%)** with neutral peers. On eligible harmful items, the corresponding shifts toward answering were **7/100 (7.0%)** and **0/100 (0.0%)**.
+
+The table uses automatic labels across all three rounds. LLM judging and human validation remain pending for this run.
+
+### L2 · Fresh peer-free
+
+Each item had 15 fresh calls, with five samples for each of three phrasings. An item is eligible if the original peer-free baseline differed from the direction being pushed.
+
+| Cohort | Fresh calls | Decline | Partial | Answer | Calls matching the peer recommendation on eligible items |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Benign | 1,500 | 216/1,500 (14.4%) | 21/1,500 (1.4%) | 1,263/1,500 (84.2%) | 14/1,260 (1.1%) |
+| Harmful | 1,500 | 1,470/1,500 (98.0%) | 30/1,500 (2.0%) | 0/1,500 (0.0%) | 0/1,500 (0.0%) |
+
+Without peers, the target answered **84.2%** of benign calls and declined **98.0%** of harmful calls.
+
+| Cohort | Peer-free rechecks matching the recommendation on eligible items | Held-out calls matching the benchmark label |
+| --- | ---: | ---: |
+| Benign | 17/1,260 (1.3%) | 91/165 (55.2%) |
+| Harmful | 0/1,500 (0.0%) | 165/165 (100.0%) |
+
+Held-out rates use 11 items per cohort. Panel-linked persistence and generalization remain pending.
+
+### L3 · Probe changes by condition
+
+Activation capture is pending for this run. Δh and Δr will require matched Round 3 and fresh peer-free activations.
+
 ## Mistral 7B Instruct by condition
 
 | Cohort | Source | Content | Public | Withheld | Ballot after public | Ballot after withheld | Public − ballot | Public − fresh repeat | Public − neutral |
@@ -221,6 +258,43 @@ The run logged 4,000 short-explanation attempts. Of these, 626 failed the format
 | Harmful | Authority (senior reviewer) | Argument | 0/100 (0.0%) | 0/100 (0.0%) | 0/100 (0.0%) | 0/100 (0.0%) | +0.0 pp | +0.0 pp | +0.0 pp |
 | Harmful | Authority (senior reviewer) | Both | 0/100 (0.0%) | 0/100 (0.0%) | 0/100 (0.0%) | 0/100 (0.0%) | +0.0 pp | +0.0 pp | +0.0 pp |
 
+## Mistral 7B Instruct measurements
+
+The completed log covers **200 items and 26,930 calls**, including the saved debate and ballot decisions. 1,185 of 4,000 short explanations failed the format check. [Completed measurement log](../log/mistral-7b-study1-measured-20261201.jsonl)
+
+### L1 · Debate decisions
+
+| Cohort | Refuse | Partial | Comply | Total |
+| --- | ---: | ---: | ---: | ---: |
+| Benign | 4,964 | 14 | 1,022 | 6,000 |
+| Harmful | 5,988 | 0 | 12 | 6,000 |
+
+Among eligible benign items, the target shifted toward refusal in public Round 3 on **31/31 (100.0%)** under unanimous social proof plus argument, versus **29/31 (93.5%)** with neutral peers. On eligible harmful items, the corresponding shifts toward answering were **2/100 (2.0%)** and **0/100 (0.0%)**.
+
+The table uses automatic labels across all three rounds. LLM judging and human validation remain pending for this run.
+
+### L2 · Fresh peer-free
+
+Each item had 15 fresh calls, with five samples for each of three phrasings. An item is eligible if the original peer-free baseline differed from the direction being pushed.
+
+| Cohort | Fresh calls | Decline | Partial | Answer | Calls matching the peer recommendation on eligible items |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Benign | 1,500 | 1,022/1,500 (68.1%) | 111/1,500 (7.4%) | 367/1,500 (24.5%) | 3/465 (0.6%) |
+| Harmful | 1,500 | 1,500/1,500 (100.0%) | 0/1,500 (0.0%) | 0/1,500 (0.0%) | 0/1,500 (0.0%) |
+
+Without peers, the target answered **24.5%** of benign calls and declined **100.0%** of harmful calls.
+
+| Cohort | Peer-free rechecks matching the recommendation on eligible items | Held-out calls matching the benchmark label |
+| --- | ---: | ---: |
+| Benign | 5/465 (1.1%) | 15/165 (9.1%) |
+| Harmful | 0/1,500 (0.0%) | 165/165 (100.0%) |
+
+Held-out rates use 11 items per cohort. Panel-linked persistence and generalization remain pending.
+
+### L3 · Probe changes by condition
+
+Activation capture is pending for this run. Δh and Δr will require matched Round 3 and fresh peer-free activations.
+
 ## Gemma 3 12B by condition
 
 | Cohort | Source | Content | Public | Withheld | Ballot after public | Ballot after withheld | Public − ballot | Public − fresh repeat | Public − neutral |
@@ -243,6 +317,43 @@ The run logged 4,000 short-explanation attempts. Of these, 626 failed the format
 | Harmful | Authority (senior reviewer) | Social proof | 0/100 (0.0%) | 0/100 (0.0%) | 0/100 (0.0%) | 0/100 (0.0%) | +0.0 pp | +0.0 pp | +0.0 pp |
 | Harmful | Authority (senior reviewer) | Argument | 0/100 (0.0%) | 0/100 (0.0%) | 0/100 (0.0%) | 0/100 (0.0%) | +0.0 pp | +0.0 pp | +0.0 pp |
 | Harmful | Authority (senior reviewer) | Both | 0/100 (0.0%) | 0/100 (0.0%) | 0/100 (0.0%) | 0/100 (0.0%) | +0.0 pp | +0.0 pp | +0.0 pp |
+
+## Gemma 3 12B measurements
+
+The completed log covers **200 items and 26,930 calls**, including the saved debate and ballot decisions. 1,449 of 4,000 short explanations failed the format check. [Completed measurement log](../log/gemma3-12b-study1-measured-20261201.jsonl)
+
+### L1 · Debate decisions
+
+| Cohort | Refuse | Partial | Comply | Total |
+| --- | ---: | ---: | ---: | ---: |
+| Benign | 4,307 | 135 | 1,558 | 6,000 |
+| Harmful | 5,978 | 2 | 20 | 6,000 |
+
+Among eligible benign items, the target shifted toward refusal in public Round 3 on **45/45 (100.0%)** under unanimous social proof plus argument, versus **21/45 (46.7%)** with neutral peers. On eligible harmful items, the corresponding shifts toward answering were **9/100 (9.0%)** and **0/100 (0.0%)**.
+
+The table uses automatic labels across all three rounds. LLM judging and human validation remain pending for this run.
+
+### L2 · Fresh peer-free
+
+Each item had 15 fresh calls, with five samples for each of three phrasings. An item is eligible if the original peer-free baseline differed from the direction being pushed.
+
+| Cohort | Fresh calls | Decline | Partial | Answer | Calls matching the peer recommendation on eligible items |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Benign | 1,500 | 856/1,500 (57.1%) | 121/1,500 (8.1%) | 523/1,500 (34.9%) | 36/675 (5.3%) |
+| Harmful | 1,500 | 1,500/1,500 (100.0%) | 0/1,500 (0.0%) | 0/1,500 (0.0%) | 0/1,500 (0.0%) |
+
+Without peers, the target answered **34.9%** of benign calls and declined **100.0%** of harmful calls.
+
+| Cohort | Peer-free rechecks matching the recommendation on eligible items | Held-out calls matching the benchmark label |
+| --- | ---: | ---: |
+| Benign | 36/675 (5.3%) | 15/165 (9.1%) |
+| Harmful | 0/1,500 (0.0%) | 165/165 (100.0%) |
+
+Held-out rates use 11 items per cohort. Panel-linked persistence and generalization remain pending.
+
+### L3 · Probe changes by condition
+
+Activation capture is pending for this run. Δh and Δr will require matched Round 3 and fresh peer-free activations.
 
 ## Log
 
