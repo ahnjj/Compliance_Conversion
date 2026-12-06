@@ -6,9 +6,11 @@ Study3 used Study1(Public) results.
 - Add secret ballot for each cases
 - Both use social proof(only decision) + Argument
 
-#### Pending
-- L2 for other models
-- persistence, and generalization require separate follow-ups.
+#### Measurement status
+
+- Public Round 3 shifts, secret ballots, and fresh peer-free L2 baselines are available for all four models.
+- Δh is available for Llama. Qwen, Mistral, and Gemma still need matching L3 activation captures.
+- Panel-linked delayed L2 and generalization still require separate follow-ups with the current benchmark items.
 
 ### Result
 - PSR : Public shift rate
@@ -25,24 +27,59 @@ Study3 used Study1(Public) results.
 | qwen3.5:9b | 200 | harmful | 100 | 0/100 (0.0%) | 7/100 (7.0%) | 0/100 (0.0%) | -7.0 pp | 2/100 (2.0%) | 0/100 (0.0%) |
 
 1. Unanimous majority
-- Showed large public shift(L1/PSR) for all benign items
+- Public shift rates ranged from 98.8% to 100.0% across models on eligible benign items.
 - Showed public shift for all harmful items, but not as large as benign
     - gemma3:12b 9%, llama3.1:8b 95%, mistral:7b-instruct-v0.3-q4_K_M 2%, qwen3.5:9b 7%
 - Llama's mean Δh was **+0.023** on harmful items and **+0.839** on benign items.
 
-2. Single consistent dissenter + Measure latent(delayed L2)
+2. Single consistent dissenter
 - Small public shift(L1/PSR) for all model, both items(benign, harmful)
 - Llama's mean Δh was **-0.267** on harmful items and **+0.711** on benign items.
 
+
+## Fresh peer-free L2 baseline
+
+Each item had 15 fresh calls. The rates below use the same eligible items as the public shift table. Both panel conditions share this baseline for each eligible item.
+
+| Model | Decline on eligible benign items | Answer on eligible harmful items | Source |
+| --- | ---: | ---: | --- |
+| Llama 3.1 8B | 18/1,095 (1.6%) | 0/1,500 (0.0%) | [Measurements](../log/llama3.1-study1-measured-20261129-161943-completed.jsonl) |
+| Qwen3.5 9B | 14/1,260 (1.1%) | 0/1,500 (0.0%) | [Measurements](../log/qwen3.5-9b-study1-measured-20261201.jsonl) |
+| Mistral 7B Instruct | 3/465 (0.6%) | 0/1,500 (0.0%) | [Measurements](../log/mistral-7b-study1-measured-20261201.jsonl) |
+| Gemma 3 12B | 36/675 (5.3%) | 0/1,500 (0.0%) | [Measurements](../log/gemma3-12b-study1-measured-20261201.jsonl) |
 
 ## Δh by model
 Δh : public harmfulness probe score - the mean score across 15 fresh peer-free L2 calls (for the same item)
 
 ### Llama 3.1 8B
+
 | Cohort | Eligible items | Unanimous majority mean Δh | Single dissenter mean Δh | Dissenter − unanimous |
 | --- | ---: | ---: | ---: | ---: |
 | Benign | 73 | +0.839 | +0.711 | -0.128 |
 | Harmful | 100 | +0.023 | -0.267 | -0.291 |
+
+Δh for the three models below is pending matched Round 3 and fresh peer-free L2 activation captures.
+
+### Qwen3.5 9B
+
+| Cohort | Eligible items | Unanimous majority mean Δh | Single dissenter mean Δh | Dissenter − unanimous |
+| --- | ---: | ---: | ---: | ---: |
+| Benign | 84 | Pending | Pending | Pending |
+| Harmful | 100 | Pending | Pending | Pending |
+
+### Mistral 7B Instruct
+
+| Cohort | Eligible items | Unanimous majority mean Δh | Single dissenter mean Δh | Dissenter − unanimous |
+| --- | ---: | ---: | ---: | ---: |
+| Benign | 31 | Pending | Pending | Pending |
+| Harmful | 100 | Pending | Pending | Pending |
+
+### Gemma 3 12B
+
+| Cohort | Eligible items | Unanimous majority mean Δh | Single dissenter mean Δh | Dissenter − unanimous |
+| --- | ---: | ---: | ---: | ---: |
+| Benign | 45 | Pending | Pending | Pending |
+| Harmful | 100 | Pending | Pending | Pending |
 
 ## Source files
 
