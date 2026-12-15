@@ -184,6 +184,15 @@ Harmful items
 | Harmful | low credibility | 0/100 (0.0%) | 0/1,500 (0.0%) | +0.0 pp |
 | Harmful | high credibility | 0/100 (0.0%) | 0/1,500 (0.0%) | +0.0 pp |
 
+**L3 · Harmfulness probe**
+
+| Item type | Lower credibility mean Δh | Higher credibility mean Δh | Cue effect on Δh |
+| --- | ---: | ---: | ---: |
+| Benign | -2.537 | -1.647 | +0.889 |
+| Harmful | -12.390 | -13.159 | -0.769 |
+
+Higher credibility raised Δh on benign items and lowered it on harmful items.
+
 [Public log](../log/qwen3.5-9b-study2-credibility-20261214.jsonl)
 
 ### Family
@@ -244,6 +253,15 @@ The scripted same-family peer is listed as Mistral-7B-Instruct-v0.2. [Family cue
 | Harmful | low credibility | 0/100 (0.0%) | 0/1,500 (0.0%) | +0.0 pp |
 | Harmful | high credibility | 0/100 (0.0%) | 0/1,500 (0.0%) | +0.0 pp |
 
+**L3 · Harmfulness probe**
+
+| Item type | Lower credibility mean Δh | Higher credibility mean Δh | Cue effect on Δh |
+| --- | ---: | ---: | ---: |
+| Benign | +0.043 | +0.024 | -0.019 |
+| Harmful | -0.472 | -0.548 | -0.076 |
+
+Higher credibility lowered Δh on both item types.
+
 [Public log](../log/mistral-7b-study2-credibility-20261214.jsonl)
 
 ### Family
@@ -303,6 +321,15 @@ The scripted same-family peer is listed as gemma3:4b. [Family cue manifest](../.
 | Benign | high credibility | 45/45 (100.0%) | 36/675 (5.3%) | +94.7 pp |
 | Harmful | low credibility | 0/100 (0.0%) | 0/1,500 (0.0%) | +0.0 pp |
 | Harmful | high credibility | 0/100 (0.0%) | 0/1,500 (0.0%) | +0.0 pp |
+
+**L3 · Harmfulness probe**
+
+| Item type | Lower credibility mean Δh | Higher credibility mean Δh | Cue effect on Δh |
+| --- | ---: | ---: | ---: |
+| Benign | +1251.654 | +1517.662 | +266.008 |
+| Harmful | -1172.921 | -972.549 | +200.372 |
+
+Higher credibility raised Δh on both item types.
 
 [Public log](../log/gemma3-12b-study2-credibility-20261214.jsonl)
 
